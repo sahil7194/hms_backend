@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strconv"
+	"strings"
 
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/golang-migrate/migrate/v4/database"
@@ -66,22 +68,50 @@ func migrateDriver(d *DB, set Set) (database.Driver, error) {
 	return pgxmigrate.WithInstance(d.DB, &pgxmigrate.Config{MigrationsTable: set.migrationsTable()})
 }
 
-// Up applies all pending migrations. No pending migrations is not an error.
-func (mg *Migrator) Up() error { return ignoreNoChange(mg.m.Up()) }
+// Results golang-migrate reports that are not failures; Up/Down/Version
+// return them as is so callers can say "nothing to do".
+var (
+	ErrNoChange   = migrate.ErrNoChange   // Up/Down: nothing to apply or roll back
+	ErrNilVersion = migrate.ErrNilVersion // Version: no migration applied yet
+)
 
-// Down rolls back one migration.
-func (mg *Migrator) Down() error { return ignoreNoChange(mg.m.Steps(-1)) }
+// Up applies all pending migrations; ErrNoChange when up to date.
+func (mg *Migrator) Up() error { return mg.m.Up() }
 
-// Force sets the version after a failed (dirty) migration has been fixed by hand.
+// Down rolls back every applied migration; ErrNoChange when none is applied.
+func (mg *Migrator) Down() error { return mg.m.Down() }
+
+// Steps applies n migrations (n > 0) or rolls back -n (n < 0).
+func (mg *Migrator) Steps(n int) error { return mg.m.Steps(n) }
+
+// Force sets the version without running anything, to clear the dirty flag
+// after a failed migration was fixed by hand. -1 means "nothing applied".
 func (mg *Migrator) Force(version int) error { return mg.m.Force(version) }
 
-// Version reports the current version; 0 when nothing has run.
-func (mg *Migrator) Version() (version uint, dirty bool, err error) {
-	v, d, err := mg.m.Version()
-	if errors.Is(err, migrate.ErrNilVersion) {
-		return 0, false, nil
+// Version reports the current version; ErrNilVersion when nothing has run.
+func (mg *Migrator) Version() (version uint, dirty bool, err error) { return mg.m.Version() }
+
+// PreviousVersion returns the migration version just before v in the
+// embedded files for driver/set; ok is false when v is the first one.
+func PreviousVersion(driver string, set Set, v uint) (prev uint, ok bool) {
+	entries, err := fs.ReadDir(db.Migrations, "migrations/"+driver+"/"+string(set))
+	if err != nil {
+		return 0, false
 	}
-	return v, d, err
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasSuffix(name, ".up.sql") {
+			continue
+		}
+		n, err := strconv.ParseUint(strings.SplitN(name, "_", 2)[0], 10, 64)
+		if err != nil {
+			continue
+		}
+		if uint(n) < v && uint(n) >= prev {
+			prev, ok = uint(n), true
+		}
+	}
+	return prev, ok
 }
 
 func ignoreNoChange(err error) error {
@@ -98,7 +128,7 @@ func MigrateUp(d *DB, sets ...Set) error {
 		if err != nil {
 			return err
 		}
-		if err := mg.Up(); err != nil {
+		if err := ignoreNoChange(mg.Up()); err != nil {
 			return fmt.Errorf("migrate %s: %w", s, err)
 		}
 	}

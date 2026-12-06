@@ -10,7 +10,7 @@ Stack: `net/http` (Go 1.22+ routing) · `database/sql` with **PostgreSQL** (pgx)
 ```bash
 cp .env.example .env          # set JWT_SECRET (openssl rand -hex 32)
 make db-up                    # PostgreSQL in docker (or set DB_DRIVER=sqlite DB_URL=hms.db)
-make migrate && make seed
+make migrate-up && make tenant-up && make seed
 make run                      # http://localhost:8080/up
 ```
 
@@ -19,7 +19,7 @@ make run                      # http://localhost:8080/up
 ```
 cmd/
   api/            HTTP server
-  migrate/        up | down | status | force <v> | tenants
+  migrate/        up | down | status | force <v>, and the same under "tenant"
   seed/           permissions (from internal/core/perm)
 db/
   migrations/
@@ -69,9 +69,24 @@ Steps: write the migration (postgres **and** sqlite) → queries in `db/queries/
 * Every Part C query runs inside `tenant.Tx`, which on PostgreSQL sets
   `search_path = clinic_<id>, public` for that transaction only.
 * New clinic: `tenant.Provision` creates the schema and runs `db/migrations/postgres/tenant` in it.
-  After adding a tenant migration: `make migrate-tenants`.
+  After adding a tenant migration: `make tenant-up`.
 * **SQLite has no schemas**: tenant tables sit next to the public ones, so there is one shared clinic dataset.
   Good for tests and local work; isolation between clinics is only exercised on PostgreSQL.
+
+## Migrations
+
+| Public schema | Clinic schemas | |
+|---|---|---|
+| `make migrate-up` | `make tenant-up [clinic=<id>]` | apply pending (default: every clinic) |
+| `make migrate-status` | `make tenant-status [clinic=<id>]` | version + dirty flag |
+| `make migrate-down` | `make tenant-down clinic=<id\|all>` | roll back **all** migrations |
+| `make migrate-force v=<n>` | `make tenant-force v=<n> clinic=<id>` | clear dirty flag after a failed migration |
+
+* Tenant commands go through `clinics` (not deleted, not closed) and report each clinic; one failing clinic
+  doesn't stop the rest, and the command exits non-zero at the end.
+* `tenant-up` creates a missing clinic schema; the others report "schema missing".
+* When `status` shows `dirty: true` it prints the exact force command, with the last version that applied cleanly.
+* SQLite: tenant commands act once on the shared database.
 
 ## SQL that runs on both databases
 

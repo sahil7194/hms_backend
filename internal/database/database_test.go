@@ -3,6 +3,7 @@ package database_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
@@ -34,14 +35,17 @@ func TestMigrateDownAndUpAgain(t *testing.T) {
 	if v, dirty, err := mg.Version(); err != nil || v == 0 || dirty {
 		t.Fatalf("after up: v=%d dirty=%v err=%v", v, dirty, err)
 	}
-	if err := mg.Down(); err != nil {
+	if err := mg.Steps(-1); err != nil {
 		t.Fatal(err)
 	}
 	if err := mg.Up(); err != nil {
 		t.Fatal(err)
 	}
-	if err := mg.Up(); err != nil { // nothing pending is fine
-		t.Fatal(err)
+	if err := mg.Up(); !errors.Is(err, database.ErrNoChange) { // nothing pending
+		t.Fatalf("second up: %v", err)
+	}
+	if prev, ok := database.PreviousVersion(db.Driver, database.Public, 1); ok {
+		t.Fatalf("version 1 has no previous, got %d", prev)
 	}
 }
 

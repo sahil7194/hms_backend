@@ -1,7 +1,8 @@
 APP_NAME=hms_api
 TEST_PG_URL ?= postgres://hms:hms@localhost:5432/hms_test?sslmode=disable
 
-.PHONY: build run migrate migrate-down migrate-status migrate-force migrate-tenants seed \
+.PHONY: build run migrate-up migrate-down migrate-status migrate-force \
+        tenant-up tenant-status tenant-down tenant-force seed \
         sqlc test test-pg cover lint db-up db-down clean
 
 build:
@@ -12,18 +13,30 @@ build:
 run:
 	@go run ./cmd/api
 
-# ---------- database ----------
-migrate:            ## apply public migrations
+# ---------- database: public schema ----------
+migrate-up:         ## apply public migrations
 	@go run ./cmd/migrate up
-migrate-down:       ## roll back one public migration
+migrate-down:       ## roll back ALL public migrations
 	@go run ./cmd/migrate down
-migrate-status:
+migrate-status:     ## version + dirty flag (prints the force command when dirty)
 	@go run ./cmd/migrate status
 migrate-force:      ## after a failed migration: make migrate-force v=<last good version>
 	@test -n "$(v)" || (echo "usage: make migrate-force v=<version>" && exit 1)
 	@go run ./cmd/migrate force $(v)
-migrate-tenants:    ## bring every clinic schema up to date
-	@go run ./cmd/migrate tenants
+
+# ---------- database: clinic (tenant) schemas ----------
+# clinic=<id> for one clinic; default all (down needs it spelled out).
+tenant-up:          ## make tenant-up [clinic=<id>]
+	@go run ./cmd/migrate tenant up $(or $(clinic),all)
+tenant-status:      ## make tenant-status [clinic=<id>]
+	@go run ./cmd/migrate tenant status $(or $(clinic),all)
+tenant-down:        ## make tenant-down clinic=<id|all>  (rolls back ALL tenant migrations)
+	@test -n "$(clinic)" || (echo "usage: make tenant-down clinic=<id|all>" && exit 1)
+	@go run ./cmd/migrate tenant down $(clinic)
+tenant-force:       ## make tenant-force v=<version> clinic=<id>
+	@test -n "$(v)" -a -n "$(clinic)" || (echo "usage: make tenant-force v=<version> clinic=<id>" && exit 1)
+	@go run ./cmd/migrate tenant force $(v) $(clinic)
+
 seed:               ## permissions (safe to re-run)
 	@go run ./cmd/seed
 

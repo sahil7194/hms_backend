@@ -7,9 +7,201 @@ package clinicdb
 import (
 	"database/sql"
 	"database/sql/driver"
+	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/sqlc-dev/pqtype"
 )
+
+type AppointmentSource string
+
+const (
+	AppointmentSourceWalkIn AppointmentSource = "walk_in"
+	AppointmentSourcePhone  AppointmentSource = "phone"
+	AppointmentSourceOnline AppointmentSource = "online"
+)
+
+func (e *AppointmentSource) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = AppointmentSource(s)
+	case string:
+		*e = AppointmentSource(s)
+	default:
+		return fmt.Errorf("unsupported scan type for AppointmentSource: %T", src)
+	}
+	return nil
+}
+
+type NullAppointmentSource struct {
+	AppointmentSource AppointmentSource
+	Valid             bool // Valid is true if AppointmentSource is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullAppointmentSource) Scan(value interface{}) error {
+	if value == nil {
+		ns.AppointmentSource, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.AppointmentSource.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullAppointmentSource) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.AppointmentSource), nil
+}
+
+func (e AppointmentSource) Valid() bool {
+	switch e {
+	case AppointmentSourceWalkIn,
+		AppointmentSourcePhone,
+		AppointmentSourceOnline:
+		return true
+	}
+	return false
+}
+
+func AllAppointmentSourceValues() []AppointmentSource {
+	return []AppointmentSource{
+		AppointmentSourceWalkIn,
+		AppointmentSourcePhone,
+		AppointmentSourceOnline,
+	}
+}
+
+type AppointmentStatus string
+
+const (
+	AppointmentStatusBooked         AppointmentStatus = "booked"
+	AppointmentStatusCheckedIn      AppointmentStatus = "checked_in"
+	AppointmentStatusInConsultation AppointmentStatus = "in_consultation"
+	AppointmentStatusCompleted      AppointmentStatus = "completed"
+	AppointmentStatusCancelled      AppointmentStatus = "cancelled"
+	AppointmentStatusNoShow         AppointmentStatus = "no_show"
+)
+
+func (e *AppointmentStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = AppointmentStatus(s)
+	case string:
+		*e = AppointmentStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for AppointmentStatus: %T", src)
+	}
+	return nil
+}
+
+type NullAppointmentStatus struct {
+	AppointmentStatus AppointmentStatus
+	Valid             bool // Valid is true if AppointmentStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullAppointmentStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.AppointmentStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.AppointmentStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullAppointmentStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.AppointmentStatus), nil
+}
+
+func (e AppointmentStatus) Valid() bool {
+	switch e {
+	case AppointmentStatusBooked,
+		AppointmentStatusCheckedIn,
+		AppointmentStatusInConsultation,
+		AppointmentStatusCompleted,
+		AppointmentStatusCancelled,
+		AppointmentStatusNoShow:
+		return true
+	}
+	return false
+}
+
+func AllAppointmentStatusValues() []AppointmentStatus {
+	return []AppointmentStatus{
+		AppointmentStatusBooked,
+		AppointmentStatusCheckedIn,
+		AppointmentStatusInConsultation,
+		AppointmentStatusCompleted,
+		AppointmentStatusCancelled,
+		AppointmentStatusNoShow,
+	}
+}
+
+type AppointmentType string
+
+const (
+	AppointmentTypeNewVisit AppointmentType = "new_visit"
+	AppointmentTypeFollowUp AppointmentType = "follow_up"
+)
+
+func (e *AppointmentType) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = AppointmentType(s)
+	case string:
+		*e = AppointmentType(s)
+	default:
+		return fmt.Errorf("unsupported scan type for AppointmentType: %T", src)
+	}
+	return nil
+}
+
+type NullAppointmentType struct {
+	AppointmentType AppointmentType
+	Valid           bool // Valid is true if AppointmentType is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullAppointmentType) Scan(value interface{}) error {
+	if value == nil {
+		ns.AppointmentType, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.AppointmentType.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullAppointmentType) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.AppointmentType), nil
+}
+
+func (e AppointmentType) Valid() bool {
+	switch e {
+	case AppointmentTypeNewVisit,
+		AppointmentTypeFollowUp:
+		return true
+	}
+	return false
+}
+
+func AllAppointmentTypeValues() []AppointmentType {
+	return []AppointmentType{
+		AppointmentTypeNewVisit,
+		AppointmentTypeFollowUp,
+	}
+}
 
 type ClinicStatus string
 
@@ -75,6 +267,195 @@ func AllClinicStatusValues() []ClinicStatus {
 	}
 }
 
+type ConsultationStatus string
+
+const (
+	ConsultationStatusDraft     ConsultationStatus = "draft"
+	ConsultationStatusCompleted ConsultationStatus = "completed"
+	ConsultationStatusCancelled ConsultationStatus = "cancelled"
+)
+
+func (e *ConsultationStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = ConsultationStatus(s)
+	case string:
+		*e = ConsultationStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for ConsultationStatus: %T", src)
+	}
+	return nil
+}
+
+type NullConsultationStatus struct {
+	ConsultationStatus ConsultationStatus
+	Valid              bool // Valid is true if ConsultationStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullConsultationStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.ConsultationStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.ConsultationStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullConsultationStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.ConsultationStatus), nil
+}
+
+func (e ConsultationStatus) Valid() bool {
+	switch e {
+	case ConsultationStatusDraft,
+		ConsultationStatusCompleted,
+		ConsultationStatusCancelled:
+		return true
+	}
+	return false
+}
+
+func AllConsultationStatusValues() []ConsultationStatus {
+	return []ConsultationStatus{
+		ConsultationStatusDraft,
+		ConsultationStatusCompleted,
+		ConsultationStatusCancelled,
+	}
+}
+
+type Gender string
+
+const (
+	GenderMale   Gender = "male"
+	GenderFemale Gender = "female"
+	GenderOther  Gender = "other"
+)
+
+func (e *Gender) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = Gender(s)
+	case string:
+		*e = Gender(s)
+	default:
+		return fmt.Errorf("unsupported scan type for Gender: %T", src)
+	}
+	return nil
+}
+
+type NullGender struct {
+	Gender Gender
+	Valid  bool // Valid is true if Gender is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullGender) Scan(value interface{}) error {
+	if value == nil {
+		ns.Gender, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.Gender.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullGender) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.Gender), nil
+}
+
+func (e Gender) Valid() bool {
+	switch e {
+	case GenderMale,
+		GenderFemale,
+		GenderOther:
+		return true
+	}
+	return false
+}
+
+func AllGenderValues() []Gender {
+	return []Gender{
+		GenderMale,
+		GenderFemale,
+		GenderOther,
+	}
+}
+
+type InvoiceStatus string
+
+const (
+	InvoiceStatusDraft         InvoiceStatus = "draft"
+	InvoiceStatusIssued        InvoiceStatus = "issued"
+	InvoiceStatusPartiallyPaid InvoiceStatus = "partially_paid"
+	InvoiceStatusPaid          InvoiceStatus = "paid"
+	InvoiceStatusVoid          InvoiceStatus = "void"
+)
+
+func (e *InvoiceStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = InvoiceStatus(s)
+	case string:
+		*e = InvoiceStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for InvoiceStatus: %T", src)
+	}
+	return nil
+}
+
+type NullInvoiceStatus struct {
+	InvoiceStatus InvoiceStatus
+	Valid         bool // Valid is true if InvoiceStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullInvoiceStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.InvoiceStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.InvoiceStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullInvoiceStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.InvoiceStatus), nil
+}
+
+func (e InvoiceStatus) Valid() bool {
+	switch e {
+	case InvoiceStatusDraft,
+		InvoiceStatusIssued,
+		InvoiceStatusPartiallyPaid,
+		InvoiceStatusPaid,
+		InvoiceStatusVoid:
+		return true
+	}
+	return false
+}
+
+func AllInvoiceStatusValues() []InvoiceStatus {
+	return []InvoiceStatus{
+		InvoiceStatusDraft,
+		InvoiceStatusIssued,
+		InvoiceStatusPartiallyPaid,
+		InvoiceStatusPaid,
+		InvoiceStatusVoid,
+	}
+}
+
 type OrgType string
 
 const (
@@ -130,6 +511,140 @@ func AllOrgTypeValues() []OrgType {
 	return []OrgType{
 		OrgTypeClinic,
 		OrgTypeSmallHospital,
+	}
+}
+
+type PaymentMode string
+
+const (
+	PaymentModeCash         PaymentMode = "cash"
+	PaymentModeUpi          PaymentMode = "upi"
+	PaymentModeCard         PaymentMode = "card"
+	PaymentModeNetBanking   PaymentMode = "net_banking"
+	PaymentModeCheque       PaymentMode = "cheque"
+	PaymentModeBankTransfer PaymentMode = "bank_transfer"
+)
+
+func (e *PaymentMode) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = PaymentMode(s)
+	case string:
+		*e = PaymentMode(s)
+	default:
+		return fmt.Errorf("unsupported scan type for PaymentMode: %T", src)
+	}
+	return nil
+}
+
+type NullPaymentMode struct {
+	PaymentMode PaymentMode
+	Valid       bool // Valid is true if PaymentMode is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullPaymentMode) Scan(value interface{}) error {
+	if value == nil {
+		ns.PaymentMode, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.PaymentMode.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullPaymentMode) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.PaymentMode), nil
+}
+
+func (e PaymentMode) Valid() bool {
+	switch e {
+	case PaymentModeCash,
+		PaymentModeUpi,
+		PaymentModeCard,
+		PaymentModeNetBanking,
+		PaymentModeCheque,
+		PaymentModeBankTransfer:
+		return true
+	}
+	return false
+}
+
+func AllPaymentModeValues() []PaymentMode {
+	return []PaymentMode{
+		PaymentModeCash,
+		PaymentModeUpi,
+		PaymentModeCard,
+		PaymentModeNetBanking,
+		PaymentModeCheque,
+		PaymentModeBankTransfer,
+	}
+}
+
+type PaymentStatus string
+
+const (
+	PaymentStatusPending  PaymentStatus = "pending"
+	PaymentStatusSuccess  PaymentStatus = "success"
+	PaymentStatusFailed   PaymentStatus = "failed"
+	PaymentStatusRefunded PaymentStatus = "refunded"
+)
+
+func (e *PaymentStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = PaymentStatus(s)
+	case string:
+		*e = PaymentStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for PaymentStatus: %T", src)
+	}
+	return nil
+}
+
+type NullPaymentStatus struct {
+	PaymentStatus PaymentStatus
+	Valid         bool // Valid is true if PaymentStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullPaymentStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.PaymentStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.PaymentStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullPaymentStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.PaymentStatus), nil
+}
+
+func (e PaymentStatus) Valid() bool {
+	switch e {
+	case PaymentStatusPending,
+		PaymentStatusSuccess,
+		PaymentStatusFailed,
+		PaymentStatusRefunded:
+		return true
+	}
+	return false
+}
+
+func AllPaymentStatusValues() []PaymentStatus {
+	return []PaymentStatus{
+		PaymentStatusPending,
+		PaymentStatusSuccess,
+		PaymentStatusFailed,
+		PaymentStatusRefunded,
 	}
 }
 
@@ -191,6 +706,140 @@ func AllPermissionScopeValues() []PermissionScope {
 	}
 }
 
+type QueueStatus string
+
+const (
+	QueueStatusWaiting        QueueStatus = "waiting"
+	QueueStatusCalled         QueueStatus = "called"
+	QueueStatusInConsultation QueueStatus = "in_consultation"
+	QueueStatusCompleted      QueueStatus = "completed"
+	QueueStatusSkipped        QueueStatus = "skipped"
+	QueueStatusCancelled      QueueStatus = "cancelled"
+)
+
+func (e *QueueStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = QueueStatus(s)
+	case string:
+		*e = QueueStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for QueueStatus: %T", src)
+	}
+	return nil
+}
+
+type NullQueueStatus struct {
+	QueueStatus QueueStatus
+	Valid       bool // Valid is true if QueueStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullQueueStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.QueueStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.QueueStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullQueueStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.QueueStatus), nil
+}
+
+func (e QueueStatus) Valid() bool {
+	switch e {
+	case QueueStatusWaiting,
+		QueueStatusCalled,
+		QueueStatusInConsultation,
+		QueueStatusCompleted,
+		QueueStatusSkipped,
+		QueueStatusCancelled:
+		return true
+	}
+	return false
+}
+
+func AllQueueStatusValues() []QueueStatus {
+	return []QueueStatus{
+		QueueStatusWaiting,
+		QueueStatusCalled,
+		QueueStatusInConsultation,
+		QueueStatusCompleted,
+		QueueStatusSkipped,
+		QueueStatusCancelled,
+	}
+}
+
+type SubscriptionStatus string
+
+const (
+	SubscriptionStatusTrial     SubscriptionStatus = "trial"
+	SubscriptionStatusActive    SubscriptionStatus = "active"
+	SubscriptionStatusExpired   SubscriptionStatus = "expired"
+	SubscriptionStatusCancelled SubscriptionStatus = "cancelled"
+)
+
+func (e *SubscriptionStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = SubscriptionStatus(s)
+	case string:
+		*e = SubscriptionStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for SubscriptionStatus: %T", src)
+	}
+	return nil
+}
+
+type NullSubscriptionStatus struct {
+	SubscriptionStatus SubscriptionStatus
+	Valid              bool // Valid is true if SubscriptionStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullSubscriptionStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.SubscriptionStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.SubscriptionStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullSubscriptionStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.SubscriptionStatus), nil
+}
+
+func (e SubscriptionStatus) Valid() bool {
+	switch e {
+	case SubscriptionStatusTrial,
+		SubscriptionStatusActive,
+		SubscriptionStatusExpired,
+		SubscriptionStatusCancelled:
+		return true
+	}
+	return false
+}
+
+func AllSubscriptionStatusValues() []SubscriptionStatus {
+	return []SubscriptionStatus{
+		SubscriptionStatusTrial,
+		SubscriptionStatusActive,
+		SubscriptionStatusExpired,
+		SubscriptionStatusCancelled,
+	}
+}
+
 type Clinic struct {
 	ID                    int64
 	Name                  string
@@ -212,6 +861,42 @@ type Clinic struct {
 	DeletedAt             sql.NullTime
 }
 
+type ClinicSubscription struct {
+	ID                 int64
+	ClinicID           int64
+	SubscriptionPlanID int64
+	Status             SubscriptionStatus
+	Price              string
+	MaxDoctors         sql.NullInt32
+	MaxUsers           sql.NullInt32
+	ValidFrom          time.Time
+	ValidTill          time.Time
+	AutoRenew          bool
+	CancelledAt        sql.NullTime
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}
+
+type Invoice struct {
+	ID                   int64
+	InvoiceNumber        string
+	ClinicID             int64
+	ClinicSubscriptionID int64
+	BillingName          string
+	BillingGstin         sql.NullString
+	Subtotal             string
+	TaxAmount            string
+	TotalAmount          string
+	AmountPaid           string
+	Currency             string
+	Status               InvoiceStatus
+	IssuedAt             sql.NullTime
+	DueDate              sql.NullTime
+	PaidAt               sql.NullTime
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+}
+
 type PasswordReset struct {
 	ID        int64
 	UserID    int64
@@ -219,6 +904,20 @@ type PasswordReset struct {
 	ExpiresAt time.Time
 	UsedAt    sql.NullTime
 	CreatedAt time.Time
+}
+
+type Payment struct {
+	ID             int64
+	InvoiceID      int64
+	Amount         string
+	PaymentMode    PaymentMode
+	PaymentStatus  PaymentStatus
+	Gateway        sql.NullString
+	GatewayRef     sql.NullString
+	GatewayPayload pqtype.NullRawMessage
+	PaidAt         sql.NullTime
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 type Permission struct {
@@ -263,6 +962,22 @@ type Setting struct {
 	UpdatedAt          time.Time
 	CreatedBy          sql.NullInt64
 	UpdatedBy          sql.NullInt64
+}
+
+type SubscriptionPlan struct {
+	ID             int64
+	Code           string
+	Name           string
+	Description    sql.NullString
+	Price          string
+	ValidityMonths int16
+	MaxDoctors     sql.NullInt32
+	MaxUsers       sql.NullInt32
+	Features       json.RawMessage
+	IsActive       bool
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	DeletedAt      sql.NullTime
 }
 
 type User struct {
