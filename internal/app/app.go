@@ -1,0 +1,89 @@
+// Package app wires config, database and modules into one http.Handler.
+package app
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"hms_backend/internal/config"
+	"hms_backend/internal/core/auth"
+	"hms_backend/internal/core/httpx"
+	mw "hms_backend/internal/core/middleware"
+	"hms_backend/internal/core/router"
+	"hms_backend/internal/database"
+	"hms_backend/internal/modules/clinic/settings"
+	"hms_backend/internal/store/publicdb"
+)
+
+// Deps is what modules may use. Build it once in main (or in tests).
+type Deps struct {
+	Cfg    config.Config
+	DB     *database.DB
+	Public *publicdb.Queries
+	JWT    *auth.JWTManager
+}
+
+func NewDeps(cfg config.Config, db *database.DB) *Deps {
+	return &Deps{
+		Cfg:    cfg,
+		DB:     db,
+		Public: publicdb.New(db.DB),
+		JWT:    auth.NewJWTManager(cfg.Auth.JWTSecret, cfg.App.Name, cfg.Auth.AccessTokenTTL),
+	}
+}
+
+// Handler builds the router. Route groups follow api_contract_v2 §0.1:
+//
+//	/api/v1/auth/*      public + authenticated            (Part A1)
+//	/api/v1/...         authenticated (users, roles)      (Part A2–A3)
+//	/api/v1/platform/*  SSS users only                    (Part B)
+//	/api/v1/...         clinic users, tenant-scoped       (Part C)
+//	/api/v1/webhooks/*  gateway signature, no JWT
+func Handler(d *Deps) http.Handler {
+	r := router.New()
+	r.Handle("GET /up", health(d.DB))
+
+	v1 := r.Group("/api/v1")
+	authed := v1.Group("", mw.Authenticate(d.JWT))
+
+	// Part A – auth & access: modules/auth, modules/access (next).
+	_ = authed
+
+	// Part B – platform.
+	platform := authed.Group("/platform", mw.PlatformOnly)
+	_ = platform
+
+	// Part C – clinic (tenant).
+	clinic := authed.Group("", mw.Tenant(d.Public))
+	settings.Register(clinic, d.DB)
+
+	// Unknown /api routes get the JSON envelope, not net/http's text 404.
+	r.Handle("GET /api/", notFound)
+	r.Handle("POST /api/", notFound)
+	r.Handle("PUT /api/", notFound)
+	r.Handle("PATCH /api/", notFound)
+	r.Handle("DELETE /api/", notFound)
+
+	return router.Chain(r,
+		mw.Recover,
+		mw.RequestLog,
+		mw.CORS(d.Cfg.App.CORSAllowedOrigins, d.Cfg.App.IsLocal()),
+	)
+}
+
+func notFound(w http.ResponseWriter, r *http.Request) {
+	httpx.WriteError(w, r, httpx.NotFound("route not found"))
+}
+
+func health(db *database.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := db.PingContext(ctx); err != nil {
+			httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "down", "database": db.Driver})
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "database": db.Driver})
+	}
+}

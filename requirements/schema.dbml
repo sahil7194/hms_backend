@@ -1,0 +1,535 @@
+// =====================================================================
+//  Clinic SaaS – multi-tenant database schema (schema-per-clinic)
+//  Paste into https://dbdiagram.io to view.
+//
+//  Layout
+//  ------
+//  public.*  → platform data, owned by the SSS team (auth, clinics, billing)
+//  clinic.*  → TEMPLATE for every clinic. At onboarding the same tables are
+//              created in a new schema named clinics.schema_name
+//              (e.g. clinic_000123). "clinic" here is only a placeholder.
+//
+//  Tenant switching
+//  ----------------
+//  1. User logs in against public.users.
+//  2. Token carries user_id + clinic_id (never the raw schema name).
+//  3. Middleware checks public.clinic_users for that pair, reads
+//     public.clinics.schema_name (cache it), then per request/transaction:
+//        SET LOCAL search_path = <schema_name>, public;
+//     Taking the schema name from a header or token directly would let a
+//     user point the query at another clinic's schema.
+//  4. SSS staff (platform role) have no clinic_users row and work in public.
+//
+//  Changes vs the first draft
+//  --------------------------
+//  * users.schema_id  → removed. Membership lives in clinic_users
+//    (user ↔ clinic + role), so one doctor can work in several clinics.
+//  * clinics.private_scheme_name → schema_name, UNIQUE, immutable.
+//  * subscription → subscription_plans (+ limits, is_active).
+//  * clinic_subscriptions keeps a price snapshot and a status, so changing
+//    a plan's price never rewrites history.
+//  * invoice.payment_mode / payment_status → moved to payments: one invoice
+//    can have failed + retried / partial payments.
+//  * Money is numeric(12,2), never float. Dates are date, events timestamptz.
+//  * Every table: created_at, updated_at; business tables also deleted_at
+//    (soft delete, same convention as the current backend).
+//  * Enums are declared once in public and reused by every clinic schema.
+//  * Typos fixed: discription → description, validtiy → validity_months,
+//    valid_form → valid_from.
+//
+//  Not expressible in DBML (add in the SQL migration)
+//  ---------------------------------------------------
+//  * Partial unique indexes "... WHERE deleted_at IS NULL" for emails,
+//    phones, patient codes (so a soft-deleted row does not block reuse).
+//  * CHECK constraints: valid_till >= valid_from, end_time > start_time,
+//    amounts >= 0, day_of_week BETWEEN 0 AND 6.
+//  * Exclusion constraint against overlapping active subscriptions per clinic.
+// =====================================================================
+
+
+// ---------------------------------------------------------------------
+//  ENUMS (public, shared by all schemas)
+// ---------------------------------------------------------------------
+
+Enum public.platform_role {
+  super_admin [note: 'SSS team']
+  support     [note: 'SSS team, read-mostly']
+  none        [note: 'regular clinic user']
+}
+
+Enum public.clinic_role {
+  clinic_admin
+  doctor
+  receptionist
+  nurse
+}
+
+Enum public.org_type {
+  clinic
+  small_hospital
+}
+
+Enum public.subscription_status {
+  trial
+  active
+  expired
+  cancelled
+}
+
+Enum public.invoice_status {
+  draft
+  issued
+  partially_paid
+  paid
+  void
+}
+
+Enum public.payment_mode {
+  cash
+  upi
+  card
+  net_banking
+  cheque
+  bank_transfer
+}
+
+Enum public.payment_status {
+  pending
+  success
+  failed
+  refunded
+}
+
+Enum public.gender {
+  male
+  female
+  other
+}
+
+Enum public.appointment_type {
+  new_visit
+  follow_up
+}
+
+Enum public.appointment_source {
+  walk_in
+  phone
+  online
+}
+
+Enum public.appointment_status {
+  booked
+  checked_in
+  in_consultation
+  completed
+  cancelled
+  no_show
+}
+
+Enum public.queue_status {
+  waiting
+  called
+  in_consultation
+  completed
+  skipped
+  cancelled
+}
+
+Enum public.consultation_status {
+  draft
+  completed
+}
+
+
+// ---------------------------------------------------------------------
+//  PUBLIC SCHEMA – platform (SSS controlled)
+// ---------------------------------------------------------------------
+
+Table public.users {
+  id             bigint  [pk, increment]
+  name           varchar(150) [not null]
+  email          varchar(255) [not null]
+  phone_number   varchar(20)
+  password_hash  varchar(255) [not null]
+  platform_role  public.platform_role [not null, default: 'none']
+  is_active      boolean [not null, default: true]
+  last_login_at  timestamptz
+  created_at     timestamptz [not null, default: `now()`]
+  updated_at     timestamptz [not null, default: `now()`]
+  deleted_at     timestamptz
+
+  indexes {
+    email        [name: 'users_email_key', note: 'UNIQUE WHERE deleted_at IS NULL']
+    phone_number [name: 'users_phone_key', note: 'UNIQUE WHERE deleted_at IS NULL']
+  }
+  Note: 'Global login for SSS staff and all clinic users.'
+}
+
+Table public.clinics {
+  id             bigint  [pk, increment]
+  name           varchar(200) [not null]
+  slug           varchar(100) [not null, unique, note: 'URL / subdomain']
+  org_type       public.org_type [not null, default: 'clinic']
+  schema_name    varchar(63)  [not null, unique, note: 'Postgres schema, e.g. clinic_000123. Set once, never changed.']
+  email          varchar(255)
+  phone_number   varchar(20)
+  address        text
+  city           varchar(100)
+  state          varchar(100)
+  pin_code       varchar(10)
+  gstin          varchar(15)
+  is_active      boolean [not null, default: true]
+  created_at     timestamptz [not null, default: `now()`]
+  updated_at     timestamptz [not null, default: `now()`]
+  deleted_at     timestamptz
+
+  indexes {
+    is_active
+  }
+}
+
+Table public.clinic_users {
+  id          bigint [pk, increment]
+  clinic_id   bigint [not null, ref: > public.clinics.id]
+  user_id     bigint [not null, ref: > public.users.id]
+  role        public.clinic_role [not null]
+  is_active   boolean [not null, default: true]
+  created_at  timestamptz [not null, default: `now()`]
+  updated_at  timestamptz [not null, default: `now()`]
+  deleted_at  timestamptz
+
+  indexes {
+    (clinic_id, user_id) [unique]
+    user_id
+  }
+  Note: 'Which clinics a user may enter and with what role. Replaces users.schema_id.'
+}
+
+Table public.subscription_plans {
+  id               bigint [pk, increment]
+  name             varchar(100) [not null, unique]
+  description      text
+  price            numeric(12,2) [not null]
+  validity_months  smallint [not null]
+  max_doctors      integer [note: 'null = unlimited']
+  max_users        integer [note: 'null = unlimited']
+  is_active        boolean [not null, default: true]
+  created_at       timestamptz [not null, default: `now()`]
+  updated_at       timestamptz [not null, default: `now()`]
+  deleted_at       timestamptz
+}
+
+Table public.clinic_subscriptions {
+  id                    bigint [pk, increment]
+  clinic_id             bigint [not null, ref: > public.clinics.id]
+  subscription_plan_id  bigint [not null, ref: > public.subscription_plans.id]
+  status                public.subscription_status [not null, default: 'active']
+  price                 numeric(12,2) [not null, note: 'snapshot of plan price at purchase']
+  valid_from            date [not null]
+  valid_till            date [not null]
+  auto_renew            boolean [not null, default: false]
+  cancelled_at          timestamptz
+  created_at            timestamptz [not null, default: `now()`]
+  updated_at            timestamptz [not null, default: `now()`]
+
+  indexes {
+    (clinic_id, valid_till) [note: 'current-plan lookup']
+    subscription_plan_id
+    status
+  }
+}
+
+Table public.invoices {
+  id                       bigint [pk, increment]
+  invoice_number           varchar(30) [not null, unique]
+  clinic_id                bigint [not null, ref: > public.clinics.id, note: 'denormalised for listing per clinic']
+  clinic_subscription_id   bigint [not null, ref: > public.clinic_subscriptions.id]
+  amount                   numeric(12,2) [not null]
+  tax_amount               numeric(12,2) [not null, default: 0]
+  total_amount             numeric(12,2) [not null]
+  currency                 char(3) [not null, default: 'INR']
+  status                   public.invoice_status [not null, default: 'issued']
+  issued_at                timestamptz
+  due_date                 date
+  paid_at                  timestamptz
+  created_at               timestamptz [not null, default: `now()`]
+  updated_at               timestamptz [not null, default: `now()`]
+
+  indexes {
+    (clinic_id, created_at)
+    clinic_subscription_id
+    status
+  }
+}
+
+Table public.payments {
+  id                bigint [pk, increment]
+  invoice_id        bigint [not null, ref: > public.invoices.id]
+  amount            numeric(12,2) [not null]
+  payment_mode      public.payment_mode [not null]
+  payment_status    public.payment_status [not null, default: 'pending']
+  gateway           varchar(50)
+  gateway_ref       varchar(100) [note: 'transaction / UTR id']
+  paid_at           timestamptz
+  created_at        timestamptz [not null, default: `now()`]
+  updated_at        timestamptz [not null, default: `now()`]
+
+  indexes {
+    invoice_id
+    gateway_ref
+  }
+}
+
+Table public.password_resets {
+  id          bigint [pk, increment]
+  user_id     bigint [not null, ref: > public.users.id]
+  token_hash  varchar(255) [not null, unique]
+  expires_at  timestamptz [not null]
+  used_at     timestamptz
+  created_at  timestamptz [not null, default: `now()`]
+
+  indexes {
+    user_id
+  }
+}
+
+
+// ---------------------------------------------------------------------
+//  CLINIC SCHEMA – template, one copy per clinic (clinic controlled)
+// ---------------------------------------------------------------------
+
+// ---- Doctor management ----------------------------------------------
+
+Table clinic.doctors {
+  id                   bigint [pk, increment]
+  user_id              bigint [unique, ref: > public.users.id, note: 'null if doctor has no login']
+  name                 varchar(150) [not null]
+  phone_number         varchar(20)
+  email                varchar(255)
+  specialization       varchar(150)
+  qualification        varchar(255)
+  registration_number  varchar(50) [note: 'medical council reg. no.']
+  consultation_fee     numeric(12,2) [not null, default: 0]
+  follow_up_fee        numeric(12,2) [not null, default: 0]
+  follow_up_days       smallint [not null, default: 7, note: 'free / reduced follow-up window']
+  is_active            boolean [not null, default: true]
+  created_at           timestamptz [not null, default: `now()`]
+  updated_at           timestamptz [not null, default: `now()`]
+  deleted_at           timestamptz
+
+  indexes {
+    is_active
+  }
+}
+
+Table clinic.doctor_schedules {
+  id             bigint [pk, increment]
+  doctor_id      bigint [not null, ref: > clinic.doctors.id]
+  day_of_week    smallint [not null, note: '0 = Sunday … 6 = Saturday']
+  start_time     time [not null]
+  end_time       time [not null]
+  slot_minutes   smallint [not null, default: 15]
+  max_patients   smallint [note: 'null = no cap']
+  is_active      boolean [not null, default: true]
+  created_at     timestamptz [not null, default: `now()`]
+  updated_at     timestamptz [not null, default: `now()`]
+
+  indexes {
+    (doctor_id, day_of_week)
+  }
+  Note: 'Weekly recurring OPD timings; several rows per day allowed (morning / evening).'
+}
+
+Table clinic.doctor_leaves {
+  id          bigint [pk, increment]
+  doctor_id   bigint [not null, ref: > clinic.doctors.id]
+  leave_date  date [not null]
+  start_time  time [note: 'null = full day']
+  end_time    time
+  reason      varchar(255)
+  created_at  timestamptz [not null, default: `now()`]
+
+  indexes {
+    (doctor_id, leave_date)
+  }
+}
+
+// ---- Patient management ---------------------------------------------
+
+Table clinic.patients {
+  id                       bigint [pk, increment]
+  patient_code             varchar(30) [not null, note: 'UHID shown to staff, e.g. P-000123']
+  first_name               varchar(100) [not null]
+  last_name                varchar(100)
+  gender                   public.gender
+  date_of_birth            date
+  phone_number             varchar(20)
+  email                    varchar(255)
+  blood_group              varchar(5)
+  address                  text
+  city                     varchar(100)
+  pin_code                 varchar(10)
+  abha_number              varchar(20) [note: 'ABDM health id, optional']
+  emergency_contact_name   varchar(150)
+  emergency_contact_phone  varchar(20)
+  allergies                text
+  notes                    text
+  created_at               timestamptz [not null, default: `now()`]
+  updated_at               timestamptz [not null, default: `now()`]
+  deleted_at               timestamptz
+
+  indexes {
+    patient_code [unique]
+    phone_number [note: 'search at reception']
+    (first_name, last_name)
+  }
+}
+
+// ---- Appointment management -----------------------------------------
+
+Table clinic.appointments {
+  id                bigint [pk, increment]
+  patient_id        bigint [not null, ref: > clinic.patients.id]
+  doctor_id         bigint [not null, ref: > clinic.doctors.id]
+  appointment_date  date [not null]
+  start_time        time
+  end_time          time
+  type              public.appointment_type [not null, default: 'new_visit']
+  source            public.appointment_source [not null, default: 'walk_in']
+  status            public.appointment_status [not null, default: 'booked']
+  reason            varchar(255)
+  cancel_reason     varchar(255)
+  booked_by         bigint [ref: > public.users.id]
+  created_at        timestamptz [not null, default: `now()`]
+  updated_at        timestamptz [not null, default: `now()`]
+  deleted_at        timestamptz
+
+  indexes {
+    (doctor_id, appointment_date, start_time) [note: 'day view / slot clash check']
+    (patient_id, appointment_date)
+    (appointment_date, status)
+  }
+}
+
+// ---- Queue management -----------------------------------------------
+
+Table clinic.queue_tokens {
+  id              bigint [pk, increment]
+  queue_date      date [not null]
+  doctor_id       bigint [not null, ref: > clinic.doctors.id]
+  patient_id      bigint [not null, ref: > clinic.patients.id]
+  appointment_id  bigint [unique, ref: - clinic.appointments.id, note: 'null for pure walk-ins']
+  token_number    integer [not null]
+  priority        smallint [not null, default: 0, note: 'higher = called first (emergency, senior)']
+  status          public.queue_status [not null, default: 'waiting']
+  checked_in_at   timestamptz [not null, default: `now()`]
+  called_at       timestamptz
+  started_at      timestamptz
+  completed_at    timestamptz
+  created_at      timestamptz [not null, default: `now()`]
+  updated_at      timestamptz [not null, default: `now()`]
+
+  indexes {
+    (doctor_id, queue_date, token_number) [unique]
+    (doctor_id, queue_date, status, priority) [note: 'next-in-line query']
+    patient_id
+  }
+}
+
+// ---- OPD consultations ----------------------------------------------
+
+Table clinic.consultations {
+  id               bigint [pk, increment]
+  patient_id       bigint [not null, ref: > clinic.patients.id]
+  doctor_id        bigint [not null, ref: > clinic.doctors.id]
+  appointment_id   bigint [unique, ref: - clinic.appointments.id]
+  queue_token_id   bigint [unique, ref: - clinic.queue_tokens.id]
+  visit_date       date [not null]
+  chief_complaint  text
+  history          text
+  examination      text
+  diagnosis        text
+  advice           text
+  follow_up_date   date
+  fee              numeric(12,2) [not null, default: 0]
+  status           public.consultation_status [not null, default: 'draft']
+  completed_at     timestamptz
+  created_at       timestamptz [not null, default: `now()`]
+  updated_at       timestamptz [not null, default: `now()`]
+  deleted_at       timestamptz
+
+  indexes {
+    (patient_id, visit_date) [note: 'patient history']
+    (doctor_id, visit_date)
+    follow_up_date
+  }
+}
+
+Table clinic.vitals {
+  id               bigint [pk, increment]
+  consultation_id  bigint [not null, unique, ref: - clinic.consultations.id]
+  height_cm        numeric(5,1)
+  weight_kg        numeric(5,1)
+  temperature_c    numeric(4,1)
+  pulse_bpm        smallint
+  bp_systolic      smallint
+  bp_diastolic     smallint
+  spo2_percent     smallint
+  respiratory_rate smallint
+  recorded_by      bigint [ref: > public.users.id]
+  recorded_at      timestamptz [not null, default: `now()`]
+}
+
+Table clinic.prescription_items {
+  id               bigint [pk, increment]
+  consultation_id  bigint [not null, ref: > clinic.consultations.id]
+  medicine_name    varchar(200) [not null]
+  dosage           varchar(50)  [note: '500 mg']
+  frequency        varchar(50)  [note: '1-0-1']
+  duration_days    smallint
+  timing           varchar(50)  [note: 'after food']
+  instructions     varchar(255)
+  sort_order       smallint [not null, default: 0]
+  created_at       timestamptz [not null, default: `now()`]
+
+  indexes {
+    consultation_id
+  }
+}
+
+
+// ---------------------------------------------------------------------
+//  GROUPS (dbdiagram colouring)
+// ---------------------------------------------------------------------
+
+TableGroup platform_auth [color: #1E69FD] {
+  public.users
+  public.clinics
+  public.clinic_users
+  public.password_resets
+}
+
+TableGroup platform_billing [color: #24BAB1] {
+  public.subscription_plans
+  public.clinic_subscriptions
+  public.invoices
+  public.payments
+}
+
+TableGroup clinic_doctors [color: #8E44AD] {
+  clinic.doctors
+  clinic.doctor_schedules
+  clinic.doctor_leaves
+}
+
+TableGroup clinic_patients_appointments [color: #E67E22] {
+  clinic.patients
+  clinic.appointments
+  clinic.queue_tokens
+}
+
+TableGroup clinic_opd [color: #C0392B] {
+  clinic.consultations
+  clinic.vitals
+  clinic.prescription_items
+}

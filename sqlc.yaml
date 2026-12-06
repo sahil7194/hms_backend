@@ -1,0 +1,33 @@
+# sqlc reads the PostgreSQL migrations (the source of truth). The generated code
+# uses database/sql, so the same queries also run on SQLite in tests.
+version: "2"
+sql:
+  - name: public
+    engine: postgresql
+    schema: db/migrations/postgres/public
+    queries: db/queries/public
+    gen:
+      go:
+        package: publicdb
+        out: internal/store/publicdb
+        sql_package: database/sql
+        emit_interface: true
+        emit_empty_slices: true
+        emit_enum_valid_method: true
+        emit_all_enum_values: true
+  - name: clinic
+    engine: postgresql
+    # public is included so tenant tables can use public enums.
+    schema:
+      - db/migrations/postgres/public
+      - db/migrations/postgres/tenant
+    queries: db/queries/clinic
+    gen:
+      go:
+        package: clinicdb
+        out: internal/store/clinicdb
+        sql_package: database/sql
+        emit_interface: true
+        emit_empty_slices: true
+        emit_enum_valid_method: true
+        emit_all_enum_values: true
