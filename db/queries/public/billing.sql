@@ -164,9 +164,11 @@ WHERE cs.status IN ('trial', 'active') AND cs.valid_from <= sqlc.arg('today')
 -- name: CreateInvoice :one
 -- invoice_number is set right after with SetInvoiceNumber (it is derived from the id).
 INSERT INTO invoices (invoice_number, clinic_id, clinic_subscription_id, billing_name, billing_gstin, subtotal, tax_amount,
-                      total_amount, status, issued_at, due_date, paid_at, note, created_at, updated_at)
+                      total_amount, discount_amount, coupon_code, coupon_detail, status, issued_at, due_date, paid_at, note,
+                      created_at, updated_at)
 VALUES (sqlc.arg('invoice_number'), sqlc.arg('clinic_id'), sqlc.arg('clinic_subscription_id'), sqlc.arg('billing_name'),
-        sqlc.narg('billing_gstin'), sqlc.arg('subtotal'), sqlc.arg('tax_amount'), sqlc.arg('total_amount'), sqlc.arg('status'),
+        sqlc.narg('billing_gstin'), sqlc.arg('subtotal'), sqlc.arg('tax_amount'), sqlc.arg('total_amount'),
+        sqlc.arg('discount_amount'), sqlc.narg('coupon_code'), sqlc.narg('coupon_detail'), sqlc.arg('status'),
         sqlc.narg('issued_at'), sqlc.narg('due_date'), sqlc.narg('paid_at'), sqlc.narg('note'), sqlc.arg('now'), sqlc.arg('now'))
 RETURNING id;
 

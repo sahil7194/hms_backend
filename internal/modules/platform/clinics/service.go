@@ -50,6 +50,7 @@ type OnboardInput struct {
 	Profile   ProfileFields
 	Slug      string
 	PlanID    int64
+	Coupon    *string // discount code for the first invoice
 	Admin     AdminUser
 	CreatedBy *int64 // platform user doing it; nil from the seeder
 }
@@ -108,7 +109,7 @@ func (s *Service) Onboard(ctx context.Context, in OnboardInput) (clinicID int64,
 		if err := q.SetClinicSchemaName(ctx, publicdb.SetClinicSchemaNameParams{ID: c.ID, SchemaName: tenant.SchemaName(c.ID)}); err != nil {
 			return err
 		}
-		if err := s.firstSubscription(ctx, q, c, plan, now); err != nil {
+		if err := s.firstSubscription(ctx, q, c, plan, in.Coupon, now); err != nil {
 			return err
 		}
 		adminRole, err := CreateDefaultRoles(ctx, q, c.ID, now)
@@ -158,13 +159,13 @@ func (s *Service) Provision(ctx context.Context, clinicID int64) error {
 }
 
 // firstSubscription starts the chosen plan today (a free plan as a trial) and bills it.
-func (s *Service) firstSubscription(ctx context.Context, q *publicdb.Queries, c publicdb.Clinic, plan publicdb.SubscriptionPlan, now time.Time) error {
+func (s *Service) firstSubscription(ctx context.Context, q *publicdb.Queries, c publicdb.Clinic, plan publicdb.SubscriptionPlan, coupon *string, now time.Time) error {
 	status := publicdb.SubscriptionStatusActive
 	if money.FromDB(plan.Price) == 0 {
 		status = publicdb.SubscriptionStatusTrial
 	}
 	_, err := billing.Start(ctx, q, billing.Clinic{ID: c.ID, Name: c.Name, Gstin: c.Gstin, Timezone: c.Timezone},
-		plan, status, format.Today(c.Timezone), false, now)
+		plan, status, format.Today(c.Timezone), false, coupon, now)
 	return err
 }
 

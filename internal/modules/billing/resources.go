@@ -35,6 +35,56 @@ func newPlan(p publicdb.SubscriptionPlan, clinics *int64) PlanResource {
 	}
 }
 
+// CouponResource is the §B2a.1 object. No plans = every plan.
+type CouponResource struct {
+	ID               int64         `json:"id"`
+	Code             string        `json:"code"`
+	Description      *string       `json:"description"`
+	DiscountType     string        `json:"discount_type"`
+	DiscountValue    money.Amount  `json:"discount_value"`
+	MaxDiscount      *money.Amount `json:"max_discount"`
+	ValidFrom        string        `json:"valid_from"`
+	ValidTill        *string       `json:"valid_till"`
+	MaxUses          *int32        `json:"max_uses"`
+	MaxUsesPerClinic *int32        `json:"max_uses_per_clinic"`
+	UsedCount        int64         `json:"used_count"`
+	Plans            []PlanRef     `json:"plans"`
+	IsActive         bool          `json:"is_active"`
+	Status           string        `json:"status"`
+	CreatedAt        string        `json:"created_at"`
+	UpdatedAt        string        `json:"updated_at"`
+}
+
+func newCoupon(c publicdb.ListCouponsRow, plans []publicdb.ListCouponPlansRow) CouponResource {
+	refs := make([]PlanRef, len(plans))
+	for i, p := range plans {
+		refs[i] = PlanRef(p)
+	}
+	res := CouponResource{
+		ID: c.ID, Code: c.Code, Description: format.NullString(c.Description), DiscountType: string(c.DiscountType),
+		DiscountValue: money.FromDB(c.DiscountValue), ValidFrom: format.Date(c.ValidFrom), ValidTill: format.NullDate(c.ValidTill),
+		MaxUses: format.NullInt32(c.MaxUses), MaxUsesPerClinic: format.NullInt32(c.MaxUsesPerClinic), UsedCount: c.Used,
+		Plans: refs, IsActive: c.IsActive, Status: c.Status,
+		CreatedAt: format.Timestamp(c.CreatedAt, format.PlatformTZ), UpdatedAt: format.Timestamp(c.UpdatedAt, format.PlatformTZ),
+	}
+	if c.MaxDiscount.Valid {
+		top := money.FromDB(c.MaxDiscount.String)
+		res.MaxDiscount = &top
+	}
+	return res
+}
+
+// CouponPreview is the invoice a plan would get with the coupon. Amounts as on the invoice.
+type CouponPreview struct {
+	Code           string       `json:"code"`
+	Detail         string       `json:"detail"`
+	PlanPrice      money.Amount `json:"plan_price"`
+	DiscountAmount money.Amount `json:"discount_amount"`
+	Subtotal       money.Amount `json:"subtotal"`
+	TaxAmount      money.Amount `json:"tax_amount"`
+	TotalAmount    money.Amount `json:"total_amount"`
+}
+
 type PlanRef struct {
 	ID   int64  `json:"id"`
 	Code string `json:"code"`
@@ -100,6 +150,8 @@ type InvoiceResource struct {
 	Subtotal       money.Amount      `json:"subtotal"`
 	TaxAmount      money.Amount      `json:"tax_amount"`
 	TotalAmount    money.Amount      `json:"total_amount"`
+	DiscountAmount money.Amount      `json:"discount_amount"` // GST included; already off total_amount
+	CouponCode     *string           `json:"coupon_code"`
 	AmountPaid     money.Amount      `json:"amount_paid"`
 	Balance        money.Amount      `json:"balance"`
 	Currency       string            `json:"currency"`
@@ -114,6 +166,8 @@ type InvoiceResource struct {
 	UpdatedAt      string            `json:"updated_at"`
 }
 
+// LineItem amounts are before GST and add up to subtotal; on an invoice with a coupon they
+// include GST and add up to total_amount, so the discount reads as it was promised.
 type LineItem struct {
 	Description string       `json:"description"`
 	Detail      *string      `json:"detail"`
@@ -132,17 +186,25 @@ func newInvoice(i publicdb.GetInvoiceRow, payments []publicdb.ListInvoicePayment
 		return fmt.Sprintf("%d %s", *n, word)
 	}
 	detail := limit(format.NullInt32(i.MaxDoctors), "doctors") + ", " + limit(format.NullInt32(i.MaxUsers), "users")
+	discount := money.FromDB(i.DiscountAmount)
+	lines := []LineItem{{
+		Description: fmt.Sprintf("%s plan, %s to %s", i.PlanName, format.Date(i.ValidFrom), format.Date(i.ValidTill)),
+		Detail:      &detail, Amount: money.FromDB(i.Subtotal),
+	}}
+	if i.CouponCode.Valid {
+		lines[0].Amount = money.FromDB(i.TotalAmount) + discount
+		lines = append(lines, LineItem{
+			Description: "Coupon " + i.CouponCode.String, Detail: format.NullString(i.CouponDetail), Amount: -discount,
+		})
+	}
 	return InvoiceResource{
 		ID: i.ID, InvoiceNumber: i.InvoiceNumber, Clinic: format.IDName{ID: i.ClinicID, Name: i.ClinicName},
 		SubscriptionID: i.ClinicSubscriptionID, BillingName: i.BillingName, BillingGstin: format.NullString(i.BillingGstin),
 		Subtotal: money.FromDB(i.Subtotal), TaxAmount: money.FromDB(i.TaxAmount), TotalAmount: money.FromDB(i.TotalAmount),
 		AmountPaid: money.FromDB(i.AmountPaid), Balance: balance(i), Currency: i.Currency, Status: string(i.Status),
 		IssuedAt: format.NullTimestamp(i.IssuedAt, tz), DueDate: format.NullDate(i.DueDate), PaidAt: format.NullTimestamp(i.PaidAt, tz),
-		Note: format.NullString(i.Note),
-		LineItems: []LineItem{{
-			Description: fmt.Sprintf("%s plan, %s to %s", i.PlanName, format.Date(i.ValidFrom), format.Date(i.ValidTill)),
-			Detail:      &detail, Amount: money.FromDB(i.Subtotal),
-		}},
+		Note:           format.NullString(i.Note),
+		DiscountAmount: discount, CouponCode: format.NullString(i.CouponCode), LineItems: lines,
 		Payments: pays, CreatedAt: format.Timestamp(i.CreatedAt, tz), UpdatedAt: format.Timestamp(i.UpdatedAt, tz),
 	}
 }

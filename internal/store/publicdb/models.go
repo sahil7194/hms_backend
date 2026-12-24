@@ -325,6 +325,64 @@ func AllConsultationStatusValues() []ConsultationStatus {
 	}
 }
 
+type CouponDiscountType string
+
+const (
+	CouponDiscountTypePercent CouponDiscountType = "percent"
+	CouponDiscountTypeFlat    CouponDiscountType = "flat"
+)
+
+func (e *CouponDiscountType) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = CouponDiscountType(s)
+	case string:
+		*e = CouponDiscountType(s)
+	default:
+		return fmt.Errorf("unsupported scan type for CouponDiscountType: %T", src)
+	}
+	return nil
+}
+
+type NullCouponDiscountType struct {
+	CouponDiscountType CouponDiscountType
+	Valid              bool // Valid is true if CouponDiscountType is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullCouponDiscountType) Scan(value interface{}) error {
+	if value == nil {
+		ns.CouponDiscountType, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.CouponDiscountType.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullCouponDiscountType) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.CouponDiscountType), nil
+}
+
+func (e CouponDiscountType) Valid() bool {
+	switch e {
+	case CouponDiscountTypePercent,
+		CouponDiscountTypeFlat:
+		return true
+	}
+	return false
+}
+
+func AllCouponDiscountTypeValues() []CouponDiscountType {
+	return []CouponDiscountType{
+		CouponDiscountTypePercent,
+		CouponDiscountTypeFlat,
+	}
+}
+
 type Gender string
 
 const (
@@ -874,6 +932,36 @@ type ClinicSubscription struct {
 	UpdatedAt          time.Time
 }
 
+type Coupon struct {
+	ID               int64
+	Code             string
+	Description      sql.NullString
+	DiscountType     CouponDiscountType
+	DiscountValue    string
+	MaxDiscount      sql.NullString
+	ValidFrom        time.Time
+	ValidTill        sql.NullTime
+	MaxUses          sql.NullInt32
+	MaxUsesPerClinic sql.NullInt32
+	IsActive         bool
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+}
+
+type CouponPlan struct {
+	CouponID           int64
+	SubscriptionPlanID int64
+}
+
+type CouponRedemption struct {
+	ID         int64
+	CouponID   int64
+	ClinicID   int64
+	InvoiceID  int64
+	ReleasedAt sql.NullTime
+	CreatedAt  time.Time
+}
+
 type Invoice struct {
 	ID                   int64
 	InvoiceNumber        string
@@ -893,6 +981,9 @@ type Invoice struct {
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
 	Note                 sql.NullString
+	DiscountAmount       string
+	CouponCode           sql.NullString
+	CouponDetail         sql.NullString
 }
 
 type PasswordReset struct {

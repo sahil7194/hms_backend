@@ -50,8 +50,9 @@ func platformRoles() []perm.RoleDef {
 	return []perm.RoleDef{
 		{Code: "platform_admin", Name: "Platform Admin", Description: "Full access to the platform", Perms: perm.Codes(perm.ScopePlatform)},
 		{Code: "platform_support", Name: "Platform Support", Description: "Read-only help desk", Perms: viewOnly},
-		{Code: "platform_accounts", Name: "Platform Accounts", Description: "Plans, subscriptions and invoices", Perms: []string{
+		{Code: "platform_accounts", Name: "Platform Accounts", Description: "Plans, coupons, subscriptions and invoices", Perms: []string{
 			perm.PlatformClinicView, perm.PlatformPlanView, perm.PlatformPlanCreate, perm.PlatformPlanUpdate,
+			perm.PlatformCouponView, perm.PlatformCouponCreate, perm.PlatformCouponUpdate,
 			perm.PlatformSubscriptionManage, perm.PlatformInvoiceView, perm.PlatformInvoiceManage,
 		}},
 	}
@@ -150,7 +151,7 @@ func describe(code string) string {
 		"user": "users", "role": "roles", "settings": "clinic settings", "billing": "subscription & invoices",
 		"doctor": "doctors", "patient": "patients", "appointment": "appointments", "queue": "queue",
 		"consultation": "consultations", "vitals": "vitals", "medicine": "medicines",
-		"clinic": "clinics", "plan": "plans", "invoice": "invoices", "subscription": "subscriptions",
+		"clinic": "clinics", "plan": "plans", "coupon": "coupons", "invoice": "invoices", "subscription": "subscriptions",
 	}
 	verbs := map[string]string{"view": "View", "create": "Create", "update": "Edit", "delete": "Delete", "cancel": "Cancel"}
 	parts := strings.Split(strings.TrimPrefix(code, "platform."), ".")

@@ -76,6 +76,11 @@ const (
 	PlatformPlanUpdate = "platform.plan.update"
 	PlatformPlanDelete = "platform.plan.delete"
 
+	PlatformCouponView   = "platform.coupon.view"
+	PlatformCouponCreate = "platform.coupon.create"
+	PlatformCouponUpdate = "platform.coupon.update"
+	PlatformCouponDelete = "platform.coupon.delete"
+
 	PlatformRoleView   = "platform.role.view"
 	PlatformRoleCreate = "platform.role.create"
 	PlatformRoleUpdate = "platform.role.update"
@@ -108,6 +113,7 @@ func All() []Permission {
 	platform := map[string][]string{
 		"clinic":       {PlatformClinicView, PlatformClinicCreate, PlatformClinicUpdate, PlatformClinicDelete},
 		"plan":         {PlatformPlanView, PlatformPlanCreate, PlatformPlanUpdate, PlatformPlanDelete},
+		"coupon":       {PlatformCouponView, PlatformCouponCreate, PlatformCouponUpdate, PlatformCouponDelete},
 		"role":         {PlatformRoleView, PlatformRoleCreate, PlatformRoleUpdate, PlatformRoleDelete},
 		"subscription": {PlatformSubscriptionManage},
 		"invoice":      {PlatformInvoiceView, PlatformInvoiceManage},

@@ -4,6 +4,7 @@ package middleware
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"hms_backend/internal/core/auth"
@@ -48,6 +49,24 @@ func PlatformOnly(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// RequireAny checks that the token carries at least one of the listed permissions.
+func RequireAny(perms ...string) router.Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			p, ok := auth.PrincipalFrom(r.Context())
+			if !ok {
+				httpx.WriteError(w, r, httpx.Unauthenticated("authentication required"))
+				return
+			}
+			if !slices.ContainsFunc(perms, p.Can) {
+				httpx.WriteError(w, r, httpx.Forbidden("missing permission "+strings.Join(perms, " or ")))
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 // Require checks that the token carries every listed permission.

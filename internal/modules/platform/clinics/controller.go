@@ -61,6 +61,7 @@ func (c *Controller) Store(w http.ResponseWriter, r *http.Request) {
 		Profile: req.ProfileFields,
 		Slug:    *req.Slug,
 		PlanID:  *req.SubscriptionPlanID,
+		Coupon:  req.CouponCode,
 		Admin: AdminUser{
 			Name:     *req.AdminUser.Name,
 			Email:    *req.AdminUser.Email,

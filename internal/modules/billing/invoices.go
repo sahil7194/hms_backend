@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"hms_backend/internal/core/format"
@@ -126,6 +127,7 @@ func (s *Service) IssueInvoice(ctx context.Context, id int64) (InvoiceResource, 
 	})
 }
 
+// VoidInvoice cancels an unpaid invoice. A coupon on it can be used again.
 func (s *Service) VoidInvoice(ctx context.Context, id int64) (InvoiceResource, error) {
 	return s.changeInvoice(ctx, id, func(q *publicdb.Queries, i publicdb.GetInvoiceRow, now time.Time) error {
 		if i.Status == publicdb.InvoiceStatusVoid {
@@ -140,6 +142,9 @@ func (s *Service) VoidInvoice(ctx context.Context, id int64) (InvoiceResource, e
 				return httpx.Conflict(httpx.CodeConflict, "invoice has a successful payment; refund it first")
 			}
 		}
+		if err := q.ReleaseCouponRedemption(ctx, publicdb.ReleaseCouponRedemptionParams{InvoiceID: id, ReleasedAt: null.Time(now)}); err != nil {
+			return err
+		}
 		return q.UpdateInvoiceState(ctx, publicdb.UpdateInvoiceStateParams{
 			ID: id, Status: publicdb.InvoiceStatusVoid, AmountPaid: i.AmountPaid, IssuedAt: i.IssuedAt, Now: now,
 		})
@@ -148,28 +153,38 @@ func (s *Service) VoidInvoice(ctx context.Context, id int64) (InvoiceResource, e
 
 // ---------- helpers ----------
 
-// raiseInvoice bills a new subscription. Plan prices include GST. A free plan's invoice is
-// settled right away.
-func raiseInvoice(ctx context.Context, q *publicdb.Queries, c Clinic, sub publicdb.ClinicSubscription, now time.Time) error {
-	total := money.FromDB(sub.Price)
+// raiseInvoice bills a new subscription. Plan prices include GST, so a coupon comes off first and
+// GST is worked out on the rest. An invoice for nothing is settled right away.
+func raiseInvoice(ctx context.Context, q *publicdb.Queries, c Clinic, sub publicdb.ClinicSubscription, d discount, now time.Time) error {
+	total := money.FromDB(sub.Price) - d.amount
 	subtotal, tax := money.SplitGST(total, gstPercent)
 	id, err := InsertInvoice(ctx, q, publicdb.CreateInvoiceParams{
 		ClinicID: c.ID, ClinicSubscriptionID: sub.ID, BillingName: c.Name, BillingGstin: c.Gstin,
 		Subtotal: subtotal.String(), TaxAmount: tax.String(), TotalAmount: total.String(),
+		DiscountAmount: d.amount.String(), CouponCode: null.String(&d.code), CouponDetail: null.String(&d.detail),
 		Status:  publicdb.InvoiceStatusDraft,
 		DueDate: null.Time(dateIn(now, format.PlatformTZ).AddDate(0, 0, invoiceDueDays)), Now: now,
 	})
 	if err != nil {
 		return err
 	}
+	if d.couponID != 0 {
+		err := q.CreateCouponRedemption(ctx, publicdb.CreateCouponRedemptionParams{CouponID: d.couponID, ClinicID: c.ID, InvoiceID: id, Now: now})
+		if err != nil {
+			return err
+		}
+	}
 	return issue(ctx, q, id, now)
 }
 
-// InsertInvoice numbers the invoice after its id: INV-2026-000041.
+// InsertInvoice numbers the invoice after its id: INV-2026-000041. No DiscountAmount is 0.
 func InsertInvoice(ctx context.Context, q *publicdb.Queries, p publicdb.CreateInvoiceParams) (int64, error) {
 	b := make([]byte, 12)
 	if _, err := rand.Read(b); err != nil {
 		return 0, err
+	}
+	if p.DiscountAmount == "" {
+		p.DiscountAmount = "0"
 	}
 	p.InvoiceNumber = "TMP-" + hex.EncodeToString(b) // unique until the next statement
 	id, err := q.CreateInvoice(ctx, p)
@@ -282,7 +297,11 @@ func invoicePDF(i InvoiceResource) []byte {
 	p.Text(left, 197, 10, false, "GSTIN: "+or(i.BillingGstin))
 
 	p.Text(left, 240, 10, true, "Description")
-	p.TextRight(right, 240, 10, true, "Amount ("+i.Currency+")")
+	amountLabel, subtotalLabel := "Amount ("+i.Currency+")", "Subtotal"
+	if i.CouponCode != nil {
+		amountLabel, subtotalLabel = "Amount incl. GST ("+i.Currency+")", "Subtotal before GST"
+	}
+	p.TextRight(right, 240, 10, true, amountLabel)
 	p.Line(left, right, 248)
 	y := 266.0
 	for _, l := range i.LineItems {
@@ -290,7 +309,7 @@ func invoicePDF(i InvoiceResource) []byte {
 		p.TextRight(right, y, 10, false, l.Amount.String())
 		if l.Detail != nil {
 			y += 14
-			p.Text(left, y, 9, false, *l.Detail)
+			p.Text(left, y, 9, false, strings.ReplaceAll(*l.Detail, "₹", "Rs ")) // the PDF fonts have no ₹
 		}
 		y += 20
 	}
@@ -301,7 +320,7 @@ func invoicePDF(i InvoiceResource) []byte {
 		p.TextRight(right, y, 10, bold, a.String())
 		y += 4
 	}
-	row("Subtotal", i.Subtotal, false)
+	row(subtotalLabel, i.Subtotal, false)
 	row("GST", i.TaxAmount, false)
 	row("Total", i.TotalAmount, true)
 	row("Paid", i.AmountPaid, false)

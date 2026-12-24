@@ -97,6 +97,101 @@ func (c *Controller) DeletePlan(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// ---------- coupons ----------
+
+// Coupons GET /platform/coupons?status=&search=
+func (c *Controller) Coupons(w http.ResponseWriter, r *http.Request) error {
+	lq := httpx.NewListQuery(r, "")
+	if err := lq.Err(); err != nil {
+		return err
+	}
+	rows, total, err := c.svc.Coupons(r.Context(), CouponFilter{Status: lq.Text("status"), Search: lq.Search, Limit: lq.Limit(), Offset: lq.Offset()})
+	if err != nil {
+		return err
+	}
+	httpx.List(w, "coupons fetched", rows, lq.Meta(total))
+	return nil
+}
+
+// CouponCounts GET /platform/coupons/counts?search=
+func (c *Controller) CouponCounts(w http.ResponseWriter, r *http.Request) error {
+	res, err := c.svc.CouponCounts(r.Context(), httpx.NewListQuery(r, "").Search)
+	if err != nil {
+		return err
+	}
+	httpx.OK(w, "coupon counts fetched", res)
+	return nil
+}
+
+func (c *Controller) Coupon(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathID(r, "id")
+	if err != nil {
+		return err
+	}
+	res, err := c.svc.Coupon(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	httpx.OK(w, "coupon fetched", res)
+	return nil
+}
+
+func (c *Controller) CreateCoupon(w http.ResponseWriter, r *http.Request) error {
+	var req CouponInput
+	if err := httpx.Decode(w, r, &req); err != nil {
+		return err
+	}
+	res, err := c.svc.CreateCoupon(r.Context(), req)
+	if err != nil {
+		return err
+	}
+	httpx.Created(w, "coupon created", res)
+	return nil
+}
+
+func (c *Controller) UpdateCoupon(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathID(r, "id")
+	if err != nil {
+		return err
+	}
+	var req CouponInput
+	if err := httpx.Decode(w, r, &req); err != nil {
+		return err
+	}
+	res, err := c.svc.UpdateCoupon(r.Context(), id, req)
+	if err != nil {
+		return err
+	}
+	httpx.OK(w, "coupon updated", res)
+	return nil
+}
+
+func (c *Controller) DeleteCoupon(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathID(r, "id")
+	if err != nil {
+		return err
+	}
+	if err := c.svc.DeleteCoupon(r.Context(), id); err != nil {
+		return err
+	}
+	httpx.OK(w, "coupon deleted", nil)
+	return nil
+}
+
+// PreviewCoupon POST /platform/coupons/preview: checks a code and prices the invoice, saves nothing.
+func (c *Controller) PreviewCoupon(w http.ResponseWriter, r *http.Request) error {
+	var req CouponPreviewInput
+	if err := httpx.Decode(w, r, &req); err != nil {
+		return err
+	}
+	res, err := c.svc.PreviewCoupon(r.Context(), req)
+	if err != nil {
+		return err
+	}
+	httpx.OK(w, "coupon can be used", res)
+	return nil
+}
+
 // ---------- subscriptions ----------
 
 // Subscriptions GET /platform/subscriptions?clinic_id=&status=&plan_id=&expiring_in_days=

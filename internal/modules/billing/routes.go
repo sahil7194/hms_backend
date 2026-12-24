@@ -17,6 +17,14 @@ func RegisterPlatform(r *router.Router, svc *Service) {
 	r.Handle("PUT /subscription-plans/{id}", httpx.H(c.UpdatePlan), middleware.Require(perm.PlatformPlanUpdate))
 	r.Handle("DELETE /subscription-plans/{id}", httpx.H(c.DeletePlan), middleware.Require(perm.PlatformPlanDelete))
 
+	r.Handle("GET /coupons", httpx.H(c.Coupons), middleware.Require(perm.PlatformCouponView))
+	r.Handle("POST /coupons", httpx.H(c.CreateCoupon), middleware.Require(perm.PlatformCouponCreate))
+	r.Handle("GET /coupons/counts", httpx.H(c.CouponCounts), middleware.Require(perm.PlatformCouponView))
+	r.Handle("POST /coupons/preview", httpx.H(c.PreviewCoupon), middleware.RequireAny(perm.PlatformSubscriptionManage, perm.PlatformClinicCreate))
+	r.Handle("GET /coupons/{id}", httpx.H(c.Coupon), middleware.Require(perm.PlatformCouponView))
+	r.Handle("PUT /coupons/{id}", httpx.H(c.UpdateCoupon), middleware.Require(perm.PlatformCouponUpdate))
+	r.Handle("DELETE /coupons/{id}", httpx.H(c.DeleteCoupon), middleware.Require(perm.PlatformCouponDelete))
+
 	subs := middleware.Require(perm.PlatformSubscriptionManage)
 	r.Handle("GET /subscriptions", httpx.H(c.Subscriptions), subs)
 	r.Handle("GET /subscriptions/{id}", httpx.H(c.Subscription), subs)

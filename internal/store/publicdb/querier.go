@@ -11,12 +11,18 @@ import (
 )
 
 type Querier interface {
+	AddCouponPlan(ctx context.Context, arg AddCouponPlanParams) error
 	AssignUserRole(ctx context.Context, arg AssignUserRoleParams) error
 	CancelSubscription(ctx context.Context, arg CancelSubscriptionParams) error
+	ClearCouponPlans(ctx context.Context, couponID int64) error
 	// Active holders of clinic_admin (one clinic) or platform_admin (clinic_id NULL).
 	CountActiveAdmins(ctx context.Context, clinicID sql.NullInt64) (int64, error)
+	CountClinicCouponUses(ctx context.Context, arg CountClinicCouponUsesParams) (int64, error)
 	CountClinicUsers(ctx context.Context, arg CountClinicUsersParams) (int64, error)
 	CountClinics(ctx context.Context, arg CountClinicsParams) (int64, error)
+	// Every use ever, given back or not.
+	CountCouponRedemptions(ctx context.Context, couponID int64) (int64, error)
+	CountCouponsByStatus(ctx context.Context, arg CountCouponsByStatusParams) ([]CountCouponsByStatusRow, error)
 	CountInvoices(ctx context.Context, arg CountInvoicesParams) (int64, error)
 	CountPayments(ctx context.Context, arg CountPaymentsParams) (int64, error)
 	// Clinics with a running or upcoming subscription on this plan.
@@ -28,6 +34,8 @@ type Querier interface {
 	CountUsers(ctx context.Context, arg CountUsersParams) (int64, error)
 	// schema_name is set right after with SetClinicSchemaName (it is derived from the id).
 	CreateClinic(ctx context.Context, arg CreateClinicParams) (Clinic, error)
+	CreateCoupon(ctx context.Context, arg CreateCouponParams) (int64, error)
+	CreateCouponRedemption(ctx context.Context, arg CreateCouponRedemptionParams) error
 	// ---------- invoices ----------
 	// invoice_number is set right after with SetInvoiceNumber (it is derived from the id).
 	CreateInvoice(ctx context.Context, arg CreateInvoiceParams) (int64, error)
@@ -42,6 +50,7 @@ type Querier interface {
 	//   * pass times from Go (no now()), use CAST(x AS type) not x::type,
 	//   * LOWER(a) = LOWER(b) / LIKE instead of ILIKE.
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
+	DeleteCoupon(ctx context.Context, id int64) error
 	ExpireSubscription(ctx context.Context, arg ExpireSubscriptionParams) (int64, error)
 	GetActiveSessionByHash(ctx context.Context, arg GetActiveSessionByHashParams) (UserSession, error)
 	GetClinic(ctx context.Context, id int64) (GetClinicRow, error)
@@ -84,6 +93,10 @@ type Querier interface {
 	ListClinics(ctx context.Context, arg ListClinicsParams) ([]ListClinicsRow, error)
 	// Clinics whose current subscription is not the one running today.
 	ListClinicsWithUpcoming(ctx context.Context, today time.Time) ([]int64, error)
+	ListCouponPlans(ctx context.Context, couponID int64) ([]ListCouponPlansRow, error)
+	// Newest first. used counts the uses that were not given back; status is worked out from it and today.
+	// id and code pick a single coupon.
+	ListCoupons(ctx context.Context, arg ListCouponsParams) ([]ListCouponsRow, error)
 	// Candidates for the expiry job; the caller compares with "today" in the clinic's timezone.
 	ListEndedSubscriptions(ctx context.Context, onOrBefore time.Time) ([]ListEndedSubscriptionsRow, error)
 	ListInvoicePayments(ctx context.Context, invoiceID int64) ([]ListInvoicePaymentsRow, error)
@@ -106,11 +119,15 @@ type Querier interface {
 	// Row lock until commit (works on both databases, unlike FOR UPDATE). Taken first by every
 	// write that checks a per-clinic rule: plan limits, last admin, subscription overlap.
 	LockClinic(ctx context.Context, id int64) (int64, error)
+	// Row lock until commit: two clinics cannot both take the last use.
+	LockCoupon(ctx context.Context, code string) (int64, error)
 	// Row lock until commit; taken before reading an invoice that is about to change.
 	LockInvoice(ctx context.Context, id int64) (int64, error)
 	// Same job as LockClinic, for platform users and roles.
 	LockPlatformAdminRole(ctx context.Context) (int64, error)
 	MarkPasswordResetUsed(ctx context.Context, arg MarkPasswordResetUsedParams) error
+	// The invoice was voided: the use is available again.
+	ReleaseCouponRedemption(ctx context.Context, arg ReleaseCouponRedemptionParams) error
 	RemoveUserRole(ctx context.Context, arg RemoveUserRoleParams) error
 	RevokeAllSessions(ctx context.Context, arg RevokeAllSessionsParams) error
 	RevokeOtherSessions(ctx context.Context, arg RevokeOtherSessionsParams) (int64, error)
@@ -129,6 +146,7 @@ type Querier interface {
 	TouchUserLogin(ctx context.Context, arg TouchUserLoginParams) error
 	UpdateClinic(ctx context.Context, arg UpdateClinicParams) (int64, error)
 	UpdateClinicStatus(ctx context.Context, arg UpdateClinicStatusParams) error
+	UpdateCoupon(ctx context.Context, arg UpdateCouponParams) error
 	UpdateDraftInvoice(ctx context.Context, arg UpdateDraftInvoiceParams) error
 	UpdateInvoiceState(ctx context.Context, arg UpdateInvoiceStateParams) error
 	UpdatePaymentStatus(ctx context.Context, arg UpdatePaymentStatusParams) error

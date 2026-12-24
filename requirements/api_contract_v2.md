@@ -540,6 +540,7 @@ profile) **their own** clinic's public data; the server filters by token `clinic
   "pin_code": "411001",
   "gstin": "27ABCDE1234F1Z5",
   "subscription_plan_id": 2,
+  "coupon_code": "WELCOME20",
   "admin_user": {
     "name": "Dr. Mehta",
     "email": "mehta@sunrise.in",
@@ -653,6 +654,55 @@ Response adds `id`, `created_at`, `updated_at`. `code` cannot change after creat
 
 ---
 
+## B2a. Coupons – `/api/v1/platform/coupons`
+
+SSS staff enter a code when they assign or renew a plan (§B3.1) or onboard a clinic (§B1.1). Clinics cannot enter codes.
+
+### B2a.1 Coupon object / create / update
+
+```json
+{
+  "code": "WELCOME20",
+  "description": "First year for new clinics",
+  "discount_type": "percent",
+  "discount_value": 20,
+  "max_discount": 3000.00,
+  "valid_from": "01-12-2026",
+  "valid_till": "31-03-2027",
+  "max_uses": 100,
+  "max_uses_per_clinic": 1,
+  "plan_ids": [1, 2],
+  "is_active": true
+}
+```
+
+- `code`: 3–30 letters and digits, stored in upper case; cannot change after create.
+- `discount_type`: `percent` (`discount_value` up to 100) or `flat` (rupees). `max_discount` only with `percent`.
+- `null` = no maximum / no end date / no limit. `plan_ids: []` = every plan. PUT replaces the whole object (`is_active` is kept when left out).
+- Response adds `id`, `plans: [{ id, code, name }]` (instead of `plan_ids`), `used_count`, `status`, `created_at`, `updated_at`.
+- `status` (first that applies): `inactive`, `expired`, `used_up`, `scheduled`, `active`.
+
+### B2a.2 Rules
+
+- Plan prices include GST: the discount comes off the plan price and GST is worked out on the rest. The total never goes below 0; an invoice for 0 is `paid` at once.
+- One coupon per subscription, for that subscription's first invoice only. The subscription keeps the plan price.
+- A code that cannot be used is a `422` on `coupon_code` with the reason. It is checked again, under a lock, when the subscription is saved.
+- Voiding the invoice gives the use back; cancelling the subscription does not. Changing a coupon never changes an invoice.
+
+### B2a.3 Endpoints
+
+| Method | Path | perm | Notes |
+|---|---|---|---|
+| GET | `/platform/coupons?status=&search=` | `platform.coupon.view` | newest first; search in code and description |
+| GET | `/platform/coupons/counts?search=` | `platform.coupon.view` | `{ "all": 9, "active": 4, "scheduled": 1, "used_up": 1, "expired": 1, "inactive": 2 }` |
+| GET | `/platform/coupons/{id}` | `platform.coupon.view` | |
+| POST | `/platform/coupons` | `platform.coupon.create` | |
+| PUT | `/platform/coupons/{id}` | `platform.coupon.update` | |
+| DELETE | `/platform/coupons/{id}` | `platform.coupon.delete` | `409` once it has been used – set `is_active: false` instead |
+| POST | `/platform/coupons/preview` | `platform.subscription.manage` or `platform.clinic.create` | body `{ "coupon_code", "subscription_plan_id", "clinic_id" }` (`clinic_id` optional); returns `code`, `detail`, `plan_price`, `discount_amount`, `subtotal`, `tax_amount`, `total_amount`; saves nothing |
+
+---
+
 ## B3. Clinic subscriptions – `/api/v1/platform/subscriptions`
 
 ### B3.1 Subscription object / assign / renew / cancel
@@ -667,9 +717,12 @@ Assign / renew – `POST /platform/clinics/{clinic_id}/subscriptions`:
   "subscription_plan_id": 2,
   "status": "active",
   "valid_from": "01-12-2026",
-  "auto_renew": false
+  "auto_renew": false,
+  "coupon_code": "WELCOME20"
 }
 ```
+
+`coupon_code` is optional (§B2a). It discounts the invoice, not `price`.
 
 `valid_till` is computed from `validity_months`. `price`, `max_doctors`, `max_users` are snapshotted
 from the plan. An invoice is created automatically. Overlap with another `trial`/`active` subscription → `409`.
@@ -735,6 +788,8 @@ A nightly job moves `trial`/`active` rows past `valid_till` to `expired` and ref
   "subtotal": 10168.64,
   "tax_amount": 1830.36,
   "total_amount": 11999.00,
+  "discount_amount": 0.00,
+  "coupon_code": null,
   "amount_paid": 5000.00,
   "balance": 6999.00,
   "currency": "INR",
@@ -747,6 +802,9 @@ A nightly job moves `trial`/`active` rows past `valid_till` to `expired` and ref
   "updated_at": "2026-12-03T12:30:00"
 }
 ```
+
+With a coupon (§B2a) `discount_amount` is what it took off, GST included; `total_amount` is already reduced.
+`line_items` then hold the plan price and the discount (negative), both including GST, and add up to `total_amount`.
 
 ### B4.2 Manual invoice – `POST /platform/invoices`
 
@@ -1630,6 +1688,7 @@ No hard delete – set `is_active: false` (`DELETE` does that).
 
 `platform.clinic.view`, `platform.clinic.create`, `platform.clinic.update`, `platform.clinic.delete`,
 `platform.plan.view`, `platform.plan.create`, `platform.plan.update`, `platform.plan.delete`,
+`platform.coupon.view`, `platform.coupon.create`, `platform.coupon.update`, `platform.coupon.delete`,
 `platform.role.view`, `platform.role.create`, `platform.role.update`, `platform.role.delete`,
 `platform.subscription.manage`, `platform.invoice.view`, `platform.invoice.manage`,
 `platform.user.view`, `platform.user.create`, `platform.user.update`, `platform.user.delete`
@@ -1668,6 +1727,7 @@ Every table in `schema_v2.dbml` and where it is served.
 | `clinics` | `/platform/clinics`, `/clinic/profile` | §B1 |
 | `subscription_plans` | `/platform/subscription-plans`, `/subscription-plans` | §B2 |
 | `clinic_subscriptions` | `/platform/subscriptions`, `/platform/clinics/{id}/subscriptions`, `/clinic/subscription(s)` | §B3 |
+| `coupons`, `coupon_plans`, `coupon_redemptions` | `/platform/coupons` | §B2a |
 | `invoices` | `/platform/invoices`, `/clinic/invoices` | §B4 |
 | `payments` | `/platform/payments`, `/platform/invoices/{id}/payments`, `/webhooks/payments/{gateway}` | §B5 |
 

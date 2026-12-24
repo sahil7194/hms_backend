@@ -139,6 +139,11 @@ Enum public.subscription_status {
   cancelled
 }
 
+Enum public.coupon_discount_type {
+  percent
+  flat
+}
+
 Enum public.invoice_status {
   draft
   issued
@@ -395,6 +400,46 @@ Table public.clinic_subscriptions {
   }
 }
 
+Table public.coupons {
+  id                   bigint [pk, increment]
+  code                 varchar(30) [not null, unique, note: 'upper case; cannot change after create']
+  description          varchar(255)
+  discount_type        public.coupon_discount_type [not null]
+  discount_value       numeric(12,2) [not null, note: 'percent or rupees']
+  max_discount         numeric(12,2) [note: 'percent only; null = no maximum']
+  valid_from           date [not null]
+  valid_till           date [note: 'null = no end date']
+  max_uses             integer [note: 'null = no limit']
+  max_uses_per_clinic  integer [note: 'null = no limit']
+  is_active            boolean [not null, default: true]
+  ~timestamps
+}
+
+Table public.coupon_plans {
+  coupon_id             bigint [not null, ref: > public.coupons.id]
+  subscription_plan_id  bigint [not null, ref: > public.subscription_plans.id]
+
+  indexes {
+    (coupon_id, subscription_plan_id) [pk]
+  }
+
+  Note: 'no rows for a coupon = every plan'
+}
+
+Table public.coupon_redemptions {
+  id           bigint [pk, increment]
+  coupon_id    bigint [not null, ref: > public.coupons.id]
+  clinic_id    bigint [not null, ref: > public.clinics.id]
+  invoice_id   bigint [not null, unique, ref: - public.invoices.id]
+  released_at  timestamptz [note: 'set when the invoice is voided: the use is given back']
+  created_at   timestamptz [not null]
+
+  indexes {
+    (coupon_id, clinic_id)
+    clinic_id
+  }
+}
+
 Table public.invoices {
   id                       bigint [pk, increment]
   invoice_number           varchar(30) [not null, unique]
@@ -404,7 +449,10 @@ Table public.invoices {
   billing_gstin            varchar(15)
   subtotal                 numeric(12,2) [not null]
   tax_amount               numeric(12,2) [not null, default: 0]
-  total_amount             numeric(12,2) [not null]
+  total_amount             numeric(12,2) [not null, note: 'after the discount']
+  discount_amount          numeric(12,2) [not null, default: 0, note: 'what the coupon took off, GST included']
+  coupon_code              varchar(30) [note: 'snapshot']
+  coupon_detail            varchar(100) [note: 'snapshot, e.g. 20% off, up to ₹3,000']
   amount_paid              numeric(12,2) [not null, default: 0, note: 'sum of successful payments, kept in sync']
   currency                 char(3) [not null, default: 'INR']
   status                   public.invoice_status [not null, default: 'issued']
@@ -717,6 +765,9 @@ TableGroup platform_rbac [color: #2C3E50] {
 
 TableGroup platform_billing [color: #24BAB1] {
   public.subscription_plans
+  public.coupons
+  public.coupon_plans
+  public.coupon_redemptions
   public.clinic_subscriptions
   public.invoices
   public.payments

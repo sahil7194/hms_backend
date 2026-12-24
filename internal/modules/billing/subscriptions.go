@@ -125,7 +125,7 @@ func (s *Service) Assign(ctx context.Context, clinicID int64, in SubscriptionInp
 			return err
 		}
 		id, err = Start(ctx, q, Clinic{ID: c.ID, Name: c.Name, Gstin: c.Gstin, Timezone: c.Timezone}, plan,
-			publicdb.SubscriptionStatus(*in.Status), in.from, in.AutoRenew, s.now())
+			publicdb.SubscriptionStatus(*in.Status), in.from, in.AutoRenew, in.Coupon, s.now())
 		return err
 	})
 	if err != nil {
@@ -136,13 +136,21 @@ func (s *Service) Assign(ctx context.Context, clinicID int64, in SubscriptionInp
 
 // Start creates a subscription with the plan's price and limits copied in, raises its invoice
 // and points the clinic at the right subscription. Also used by onboarding. The caller holds
-// the clinic lock (or has just created the clinic).
+// the clinic lock (or has just created the clinic). A coupon discounts this invoice only; the
+// subscription keeps the plan price.
 func Start(ctx context.Context, q *publicdb.Queries, c Clinic, plan publicdb.SubscriptionPlan,
-	status publicdb.SubscriptionStatus, from time.Time, autoRenew bool, now time.Time,
+	status publicdb.SubscriptionStatus, from time.Time, autoRenew bool, coupon *string, now time.Time,
 ) (int64, error) {
 	till := format.AddMonths(from, int(plan.ValidityMonths)).AddDate(0, 0, -1)
 	if err := checkOverlap(ctx, q, c.ID, 0, from, till, "valid_from"); err != nil {
 		return 0, err
+	}
+	var off discount
+	if coupon != nil {
+		var err error
+		if off, err = takeCoupon(ctx, q, *coupon, c.ID, plan, now); err != nil {
+			return 0, err
+		}
 	}
 	sub, err := q.CreateSubscription(ctx, publicdb.CreateSubscriptionParams{
 		ClinicID: c.ID, SubscriptionPlanID: plan.ID, Status: status, Price: plan.Price,
@@ -151,7 +159,7 @@ func Start(ctx context.Context, q *publicdb.Queries, c Clinic, plan publicdb.Sub
 	if err != nil {
 		return 0, err
 	}
-	if err := raiseInvoice(ctx, q, c, sub, now); err != nil {
+	if err := raiseInvoice(ctx, q, c, sub, off, now); err != nil {
 		return 0, err
 	}
 	return sub.ID, syncCurrent(ctx, q, c.ID, c.Timezone, now)

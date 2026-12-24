@@ -74,6 +74,7 @@ type CreateRequest struct {
 	ProfileFields
 	Slug               *string           `json:"slug"`
 	SubscriptionPlanID *int64            `json:"subscription_plan_id"`
+	CouponCode         *string           `json:"coupon_code"`
 	AdminUser          *AdminUserRequest `json:"admin_user"`
 }
 

@@ -172,10 +172,12 @@ func (q *Queries) CountSubscriptions(ctx context.Context, arg CountSubscriptions
 const createInvoice = `-- name: CreateInvoice :one
 
 INSERT INTO invoices (invoice_number, clinic_id, clinic_subscription_id, billing_name, billing_gstin, subtotal, tax_amount,
-                      total_amount, status, issued_at, due_date, paid_at, note, created_at, updated_at)
+                      total_amount, discount_amount, coupon_code, coupon_detail, status, issued_at, due_date, paid_at, note,
+                      created_at, updated_at)
 VALUES ($1, $2, $3, $4,
-        $5, $6, $7, $8, $9,
-        $10, $11, $12, $13, $14, $14)
+        $5, $6, $7, $8,
+        $9, $10, $11, $12,
+        $13, $14, $15, $16, $17, $17)
 RETURNING id
 `
 
@@ -188,6 +190,9 @@ type CreateInvoiceParams struct {
 	Subtotal             string
 	TaxAmount            string
 	TotalAmount          string
+	DiscountAmount       string
+	CouponCode           sql.NullString
+	CouponDetail         sql.NullString
 	Status               InvoiceStatus
 	IssuedAt             sql.NullTime
 	DueDate              sql.NullTime
@@ -208,6 +213,9 @@ func (q *Queries) CreateInvoice(ctx context.Context, arg CreateInvoiceParams) (i
 		arg.Subtotal,
 		arg.TaxAmount,
 		arg.TotalAmount,
+		arg.DiscountAmount,
+		arg.CouponCode,
+		arg.CouponDetail,
 		arg.Status,
 		arg.IssuedAt,
 		arg.DueDate,
@@ -390,7 +398,7 @@ func (q *Queries) ExpireSubscription(ctx context.Context, arg ExpireSubscription
 }
 
 const getInvoice = `-- name: GetInvoice :one
-SELECT i.id, i.invoice_number, i.clinic_id, i.clinic_subscription_id, i.billing_name, i.billing_gstin, i.subtotal, i.tax_amount, i.total_amount, i.amount_paid, i.currency, i.status, i.issued_at, i.due_date, i.paid_at, i.created_at, i.updated_at, i.note, c.name AS clinic_name, cs.valid_from, cs.valid_till, cs.max_doctors, cs.max_users, p.name AS plan_name
+SELECT i.id, i.invoice_number, i.clinic_id, i.clinic_subscription_id, i.billing_name, i.billing_gstin, i.subtotal, i.tax_amount, i.total_amount, i.amount_paid, i.currency, i.status, i.issued_at, i.due_date, i.paid_at, i.created_at, i.updated_at, i.note, i.discount_amount, i.coupon_code, i.coupon_detail, c.name AS clinic_name, cs.valid_from, cs.valid_till, cs.max_doctors, cs.max_users, p.name AS plan_name
 FROM invoices i
 JOIN clinics c               ON c.id = i.clinic_id
 JOIN clinic_subscriptions cs ON cs.id = i.clinic_subscription_id
@@ -417,6 +425,9 @@ type GetInvoiceRow struct {
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
 	Note                 sql.NullString
+	DiscountAmount       string
+	CouponCode           sql.NullString
+	CouponDetail         sql.NullString
 	ClinicName           string
 	ValidFrom            time.Time
 	ValidTill            time.Time
@@ -447,6 +458,9 @@ func (q *Queries) GetInvoice(ctx context.Context, id int64) (GetInvoiceRow, erro
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Note,
+		&i.DiscountAmount,
+		&i.CouponCode,
+		&i.CouponDetail,
 		&i.ClinicName,
 		&i.ValidFrom,
 		&i.ValidTill,
@@ -863,7 +877,7 @@ func (q *Queries) ListInvoicePayments(ctx context.Context, invoiceID int64) ([]L
 }
 
 const listInvoices = `-- name: ListInvoices :many
-SELECT i.id, i.invoice_number, i.clinic_id, i.clinic_subscription_id, i.billing_name, i.billing_gstin, i.subtotal, i.tax_amount, i.total_amount, i.amount_paid, i.currency, i.status, i.issued_at, i.due_date, i.paid_at, i.created_at, i.updated_at, i.note, c.name AS clinic_name, cs.valid_from, cs.valid_till, cs.max_doctors, cs.max_users, p.name AS plan_name
+SELECT i.id, i.invoice_number, i.clinic_id, i.clinic_subscription_id, i.billing_name, i.billing_gstin, i.subtotal, i.tax_amount, i.total_amount, i.amount_paid, i.currency, i.status, i.issued_at, i.due_date, i.paid_at, i.created_at, i.updated_at, i.note, i.discount_amount, i.coupon_code, i.coupon_detail, c.name AS clinic_name, cs.valid_from, cs.valid_till, cs.max_doctors, cs.max_users, p.name AS plan_name
 FROM invoices i
 JOIN clinics c               ON c.id = i.clinic_id
 JOIN clinic_subscriptions cs ON cs.id = i.clinic_subscription_id
@@ -911,6 +925,9 @@ type ListInvoicesRow struct {
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
 	Note                 sql.NullString
+	DiscountAmount       string
+	CouponCode           sql.NullString
+	CouponDetail         sql.NullString
 	ClinicName           string
 	ValidFrom            time.Time
 	ValidTill            time.Time
@@ -957,6 +974,9 @@ func (q *Queries) ListInvoices(ctx context.Context, arg ListInvoicesParams) ([]L
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Note,
+			&i.DiscountAmount,
+			&i.CouponCode,
+			&i.CouponDetail,
 			&i.ClinicName,
 			&i.ValidFrom,
 			&i.ValidTill,

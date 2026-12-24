@@ -1,8 +1,8 @@
-// Package billing is B2–B5: subscription plans, clinic subscriptions, invoices and payments.
+// Package billing is B2–B5: subscription plans, coupons, clinic subscriptions, invoices and payments.
 // They live together because they change together: assigning a plan raises an invoice, a
 // payment settles it.
 //
-//	/platform/subscription-plans, /platform/subscriptions, /platform/invoices, /platform/payments   SSS
+//	/platform/subscription-plans, /platform/coupons, /platform/subscriptions, /platform/invoices, /platform/payments   SSS
 //	/subscription-plans, /clinic/subscription(s), /clinic/invoices                                  own clinic, read-only
 //	/webhooks/payments/{gateway}                                                                    signature, no JWT
 package billing
