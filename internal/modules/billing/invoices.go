@@ -89,7 +89,7 @@ func (s *Service) CreateInvoice(ctx context.Context, in InvoiceInput) (InvoiceRe
 			return err
 		}
 		now := s.now()
-		id, err = insertInvoice(ctx, q, publicdb.CreateInvoiceParams{
+		id, err = InsertInvoice(ctx, q, publicdb.CreateInvoiceParams{
 			ClinicID: c.ID, ClinicSubscriptionID: sub.ID, BillingName: c.Name, BillingGstin: c.Gstin,
 			Subtotal: in.subtotal.String(), TaxAmount: in.tax.String(), TotalAmount: (in.subtotal + in.tax).String(),
 			Status: publicdb.InvoiceStatusDraft, DueDate: null.Time(in.due), Note: null.String(in.Note), Now: now,
@@ -153,7 +153,7 @@ func (s *Service) VoidInvoice(ctx context.Context, id int64) (InvoiceResource, e
 func raiseInvoice(ctx context.Context, q *publicdb.Queries, c Clinic, sub publicdb.ClinicSubscription, now time.Time) error {
 	total := money.FromDB(sub.Price)
 	subtotal, tax := money.SplitGST(total, gstPercent)
-	id, err := insertInvoice(ctx, q, publicdb.CreateInvoiceParams{
+	id, err := InsertInvoice(ctx, q, publicdb.CreateInvoiceParams{
 		ClinicID: c.ID, ClinicSubscriptionID: sub.ID, BillingName: c.Name, BillingGstin: c.Gstin,
 		Subtotal: subtotal.String(), TaxAmount: tax.String(), TotalAmount: total.String(),
 		Status:  publicdb.InvoiceStatusDraft,
@@ -165,8 +165,8 @@ func raiseInvoice(ctx context.Context, q *publicdb.Queries, c Clinic, sub public
 	return issue(ctx, q, id, now)
 }
 
-// insertInvoice numbers the invoice after its id: INV-2026-000041.
-func insertInvoice(ctx context.Context, q *publicdb.Queries, p publicdb.CreateInvoiceParams) (int64, error) {
+// InsertInvoice numbers the invoice after its id: INV-2026-000041.
+func InsertInvoice(ctx context.Context, q *publicdb.Queries, p publicdb.CreateInvoiceParams) (int64, error) {
 	b := make([]byte, 12)
 	if _, err := rand.Read(b); err != nil {
 		return 0, err
@@ -181,12 +181,12 @@ func insertInvoice(ctx context.Context, q *publicdb.Queries, p publicdb.CreateIn
 }
 
 func issue(ctx context.Context, q *publicdb.Queries, id int64, now time.Time) error {
-	return settle(ctx, q, id, true, now)
+	return Settle(ctx, q, id, true, now)
 }
 
-// settle recomputes amount_paid, status and paid_at from the payments. Drafts (unless being
+// Settle recomputes amount_paid, status and paid_at from the payments. Drafts (unless being
 // issued) and void invoices keep their status.
-func settle(ctx context.Context, q *publicdb.Queries, id int64, issuing bool, now time.Time) error {
+func Settle(ctx context.Context, q *publicdb.Queries, id int64, issuing bool, now time.Time) error {
 	i, err := q.GetInvoice(ctx, id)
 	if err != nil {
 		return err

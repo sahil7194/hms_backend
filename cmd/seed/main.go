@@ -1,8 +1,9 @@
 // Command seed writes data.
 //
 //	seed        reference data: permissions, platform roles, plans (safe to re-run)
-//	seed demo   reference data + the frontend mock world (platform users, 8 clinics with
-//	            their tenant schemas, Sunrise staff, doctors, patients, medicines); skips if present
+//	seed demo   reference data + the frontend mock world (platform users, 2 clinics with
+//	            their tenant schemas and billing history, Sunrise staff, doctors, patients, medicines);
+//	            safe to re-run, adds only what is missing
 package main
 
 import (

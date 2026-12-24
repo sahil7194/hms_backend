@@ -1,6 +1,7 @@
 // Command migrate runs database migrations for the public schema and for clinic (tenant) schemas.
 //
 //	migrate up | down | status | force <version>          public schema
+//	migrate reset                                         ERASE everything, create empty tables again
 //	migrate tenant up     [all | <clinic_id>]             default all
 //	migrate tenant status [all | <clinic_id>]             default all
 //	migrate tenant down   <all | clinic_id>               target required
@@ -28,6 +29,7 @@ import (
 
 const usage = `usage:
   migrate up | down | status | force <version>
+  migrate reset
   migrate tenant up     [all | <clinic_id>]
   migrate tenant status [all | <clinic_id>]
   migrate tenant down   <all | clinic_id>
@@ -68,6 +70,12 @@ func main() {
 func run(ctx context.Context, cfg config.DB, db *database.DB, args []string, out io.Writer) error {
 	if len(args) == 0 {
 		return errUsage
+	}
+	if args[0] == "reset" {
+		if !isTerminal(os.Stdin) {
+			return errors.New("reset must be confirmed by a person: run it in a terminal")
+		}
+		return runReset(ctx, os.Getenv("APP_ENV"), cfg, db, os.Stdin, out)
 	}
 	if args[0] == "tenant" {
 		return runTenant(ctx, cfg, db, args[1:], out)

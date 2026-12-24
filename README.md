@@ -14,12 +14,18 @@ make migrate-up && make seed        # add `make seed-demo` for the frontend demo
 make run                      # http://localhost:8080/up
 ```
 
+`make seed-demo` adds two demo clinics: Sunrise (active, with staff and patients) and Shanti (suspended).
+
+`make db-reset` **erases the whole database** and recreates empty tables. Locally you type `yes`. On production you
+type the database name and then a fixed phrase. Production means `APP_ENV` is missing or anything other than
+`local` / `test` / `staging`, or the database is not on this machine. It never runs without a terminal.
+
 ## Layout
 
 ```
 cmd/
   api/            HTTP server
-  migrate/        up | down | status | force <v>, and the same under "tenant"
+  migrate/        up | down | status | force <v> | reset, and the same under "tenant"
   seed/           reference data (permissions, roles, plans) + demo world
 db/
   migrations/

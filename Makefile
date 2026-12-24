@@ -2,7 +2,7 @@ APP_NAME=hms_api
 TEST_PG_URL ?= postgres://hms:hms@localhost:5432/hms_test?sslmode=disable
 
 .PHONY: build run migrate-up migrate-down migrate-status migrate-force \
-        tenant-up tenant-status tenant-down tenant-force seed seed-demo \
+        tenant-up tenant-status tenant-down tenant-force seed seed-demo db-reset \
         sqlc test test-pg cover lint db-up db-down clean
 
 build:
@@ -40,8 +40,11 @@ tenant-force:       ## make tenant-force v=<version> clinic=<id>
 seed:               ## permissions, platform roles, plans (safe to re-run)
 	@go run ./cmd/seed
 
-seed-demo:          ## reference data + frontend mock clinics/users (skips if present)
+seed-demo:          ## reference data + frontend mock clinics/users/billing (adds what is missing)
 	@go run ./cmd/seed demo
+
+db-reset:           ## ERASE the whole database and recreate empty tables (asks; twice on production)
+	@go run ./cmd/migrate reset
 
 sqlc:               ## regenerate internal/store from db/queries
 	@sqlc generate

@@ -82,7 +82,7 @@ func (s *Service) RecordPayment(ctx context.Context, invoiceID int64, in Payment
 		if err != nil {
 			return err
 		}
-		return settle(ctx, q, invoiceID, false, now)
+		return Settle(ctx, q, invoiceID, false, now)
 	})
 	if err != nil {
 		return PaymentResource{}, err
@@ -173,7 +173,7 @@ func (s *Service) HandleWebhook(ctx context.Context, gateway string, ev WebhookE
 		if err != nil {
 			return err
 		}
-		return settle(ctx, q, invoiceID, false, now)
+		return Settle(ctx, q, invoiceID, false, now)
 	})
 	if err != nil {
 		return PaymentResource{}, err
@@ -204,7 +204,7 @@ func moveTo(ctx context.Context, q *publicdb.Queries, id, invoiceID int64, to pu
 	if err != nil {
 		return err
 	}
-	return settle(ctx, q, invoiceID, false, now)
+	return Settle(ctx, q, invoiceID, false, now)
 }
 
 func findPayment(ctx context.Context, q *publicdb.Queries, id int64) (publicdb.GetPaymentRow, error) {

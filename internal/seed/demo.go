@@ -3,7 +3,6 @@ package seed
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -47,20 +46,8 @@ type demoClinic struct {
 var demoClinics = []demoClinic{
 	{"Sunrise Clinic", "sunrise", "clinic", "Pune", "Maharashtra", "12, MG Road", "411001", "27ABCDE1234F1Z5", "+919812345678", "contact@sunrise.in", "pro", publicdb.ClinicStatusActive,
 		demoUser{"Dr. Anil Mehta", "anil.mehta@sunrise.test", "+919812345601", "Clinic@123", nil, true}},
-	{"CarePoint Hospital", "carepoint", "small_hospital", "Mumbai", "Maharashtra", "", "400001", "", "", "contact@carepoint.in", "enterprise", publicdb.ClinicStatusActive,
-		demoUser{"Dr. Rakesh Iyer", "rakesh@carepoint.test", "+919845000042", "Clinic@123", nil, true}},
-	{"Green Valley Diagnostics", "greenvalley", "clinic", "Nashik", "Maharashtra", "", "400001", "", "", "contact@greenvalley.in", "trial", publicdb.ClinicStatusActive,
-		demoUser{"Dr. Sneha Kulkarni", "sneha@greenvalley.test", "+919845000043", "Clinic@123", nil, true}},
 	{"Shanti Family Clinic", "shanti", "clinic", "Bengaluru", "Karnataka", "", "400001", "", "", "contact@shanti.in", "starter", publicdb.ClinicStatusSuspended,
 		demoUser{"Dr. Kavya Rao", "kavya.rao@shanti.test", "+919845000041", "Shanti@123", nil, true}},
-	{"Lotus Child Care", "lotus", "clinic", "Hyderabad", "Telangana", "", "400001", "", "", "contact@lotus.in", "pro", publicdb.ClinicStatusActive,
-		demoUser{"Dr. Arjun Reddy", "arjun@lotus.test", "+919845000044", "Clinic@123", nil, true}},
-	{"Metro Ortho Centre", "metroortho", "clinic", "Delhi", "Delhi", "", "400001", "", "", "contact@metroortho.in", "pro", publicdb.ClinicStatusActive,
-		demoUser{"Dr. Vikram Singh", "vikram@metroortho.test", "+919845000045", "Clinic@123", nil, true}},
-	{"Sai Dental Studio", "saidental", "clinic", "Ahmedabad", "Gujarat", "", "400001", "", "", "contact@saidental.in", "starter", publicdb.ClinicStatusActive,
-		demoUser{"Dr. Farah Shaikh", "farah@saidental.test", "+919845000046", "Clinic@123", nil, true}},
-	{"Old Town Clinic", "oldtown", "clinic", "Kolkata", "West Bengal", "", "400001", "", "", "contact@oldtown.in", "starter", publicdb.ClinicStatusClosed,
-		demoUser{"Dr. Amit Bose", "amit@oldtown.test", "+919845000047", "Clinic@123", nil, true}},
 }
 
 // Sunrise staff besides the admin (handlers/users.mock.ts). The admin also gets "doctor".
@@ -80,37 +67,47 @@ var sunriseCustomRoles = []perm.RoleDef{
 	}},
 }
 
-// Demo seeds the demo world. It runs Reference first and skips when Sunrise already exists.
+// Demo seeds the demo world. It runs Reference first. Safe to re-run: accounts and clinics that
+// exist (even deleted ones) are left alone, only missing ones are added.
 func Demo(ctx context.Context, cfg config.DB, db *database.DB, now time.Time, log func(string, ...any)) error {
 	if err := Reference(ctx, db, now, log); err != nil {
 		return err
 	}
 	q := publicdb.New(db.DB)
-	if _, err := q.GetClinicBySlug(ctx, "sunrise"); err == nil {
-		log("demo data already present (clinic \"sunrise\" exists): nothing to do")
-		return nil
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
 
 	// Platform users.
-	err := inTx(ctx, db, func(q *publicdb.Queries) error {
-		for _, u := range platformUsers {
-			if _, err := createUser(ctx, q, nil, u, now); err != nil {
-				return err
-			}
+	added := 0
+	for _, u := range platformUsers {
+		there, err := exists(ctx, db, "SELECT COUNT(*) FROM users WHERE LOWER(email) = $1", u.email)
+		if err != nil {
+			return err
 		}
-		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("platform users: %w", err)
+		if there {
+			continue
+		}
+		err = inTx(ctx, db, func(q *publicdb.Queries) error {
+			_, err := createUser(ctx, q, nil, u, now)
+			return err
+		})
+		if err != nil {
+			return fmt.Errorf("platform users: %w", err)
+		}
+		added++
 	}
-	log("platform users: %d", len(platformUsers))
+	log("platform users: %d added, %d already there", added, len(platformUsers)-added)
 
 	// Clinics, through the same onboarding as POST /platform/clinics (schema + tenant migrations).
 	svc := clinics.NewService(cfg, db, q)
 	var sunrise publicdb.Clinic
 	for _, c := range demoClinics {
+		there, err := exists(ctx, db, "SELECT COUNT(*) FROM clinics WHERE LOWER(slug) = $1", c.slug)
+		if err != nil {
+			return err
+		}
+		if there {
+			log("clinic %-12s already there", c.slug)
+			continue
+		}
 		plan, err := q.GetPlanByCode(ctx, c.plan)
 		if err != nil {
 			return fmt.Errorf("plan %s: %w", c.plan, err)
@@ -143,6 +140,13 @@ func Demo(ctx context.Context, cfg config.DB, db *database.DB, now time.Time, lo
 			}
 		}
 		log("clinic %-12s %-10s plan %s", c.slug, c.status, c.plan)
+	}
+
+	if err := demoBilling(ctx, db, now, log); err != nil {
+		return fmt.Errorf("billing history: %w", err)
+	}
+	if sunrise.ID == 0 { // was there before this run, with its staff and patients
+		return nil
 	}
 
 	staff, err := seedSunriseStaff(ctx, db, sunrise, now)
@@ -360,6 +364,12 @@ var demoMedicines = [][7]string{
 }
 
 // ---------- helpers ----------
+
+func exists(ctx context.Context, db *database.DB, countQuery, arg string) (bool, error) {
+	var n int
+	err := db.QueryRowContext(ctx, countQuery, arg).Scan(&n)
+	return n > 0, err
+}
 
 func createUser(ctx context.Context, q *publicdb.Queries, clinicID *int64, u demoUser, now time.Time) (int64, error) {
 	hash, err := coreauth.HashPassword(u.password)

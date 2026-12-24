@@ -83,7 +83,9 @@ func NewDB(t testing.TB, c config.DB) *database.DB {
 	t.Cleanup(func() { db.Close() })
 
 	if db.IsPostgres() {
-		resetPostgres(t, db)
+		if err := database.Wipe(ctx, db); err != nil {
+			t.Fatalf("wipe test db: %v", err)
+		}
 		if err := database.MigrateUp(db, database.Public); err != nil {
 			t.Fatalf("migrate: %v", err)
 		}
@@ -93,32 +95,6 @@ func NewDB(t testing.TB, c config.DB) *database.DB {
 		t.Fatalf("migrate: %v", err)
 	}
 	return db
-}
-
-func resetPostgres(t testing.TB, db *database.DB) {
-	t.Helper()
-	ctx := context.Background()
-	rows, err := db.QueryContext(ctx, `SELECT nspname FROM pg_namespace WHERE nspname LIKE 'clinic\_%'`)
-	if err != nil {
-		t.Fatalf("list schemas: %v", err)
-	}
-	var schemas []string
-	for rows.Next() {
-		var s string
-		if err := rows.Scan(&s); err != nil {
-			t.Fatal(err)
-		}
-		schemas = append(schemas, s)
-	}
-	rows.Close()
-	for _, s := range append(schemas, "public") {
-		if _, err := db.ExecContext(ctx, `DROP SCHEMA IF EXISTS "`+s+`" CASCADE`); err != nil {
-			t.Fatalf("drop schema %s: %v", s, err)
-		}
-	}
-	if _, err := db.ExecContext(ctx, `CREATE SCHEMA public`); err != nil {
-		t.Fatalf("create public: %v", err)
-	}
 }
 
 var clinicSeq atomic.Int64

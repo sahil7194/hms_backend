@@ -2,7 +2,7 @@
 //
 //	Reference(…)  permissions, platform roles, subscription plans – every environment, safe to re-run
 //	Demo(…)       the demo world of the frontend mock (hms/frontend src/app/core/mock):
-//	              platform users, 8 clinics, Sunrise Clinic staff, doctors, patients, medicines.
+//	              platform users, 2 clinics with billing history, Sunrise Clinic staff, doctors, patients, medicines.
 //	              Dev / staging only: the passwords are the published demo ones.
 package seed
 
