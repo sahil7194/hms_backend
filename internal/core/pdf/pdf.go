@@ -1,4 +1,4 @@
-// Package pdf writes simple one-page A4 text documents without a dependency.
+// Package pdf writes simple A4 text documents without a dependency.
 // It uses the built-in Helvetica fonts, which only cover Latin-1: other characters print as "?".
 package pdf
 
@@ -37,15 +37,26 @@ func (p *Page) Line(x1, x2, y float64) {
 	fmt.Fprintf(&p.ops, "0.5 w %.2f %.2f m %.2f %.2f l S\n", x1, Height-y, x2, Height-y)
 }
 
-// Bytes renders the document.
-func (p *Page) Bytes() []byte {
+// Bytes renders a one-page document.
+func (p *Page) Bytes() []byte { return Render(p) }
+
+// Render puts the pages into one document.
+func Render(pages ...*Page) []byte {
+	// 1 catalog, 2 page tree, 3 and 4 fonts, then a page and its content for each page.
+	kids := make([]string, len(pages))
+	for i := range pages {
+		kids[i] = fmt.Sprintf("%d 0 R", 5+2*i)
+	}
 	objects := []string{
 		"<< /Type /Catalog /Pages 2 0 R >>",
-		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-		fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.0f %.0f] /Contents 6 0 R /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> >>", Width, Height),
+		fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kids, " "), len(pages)),
 		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
 		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
-		fmt.Sprintf("<< /Length %d >>\nstream\n%sendstream", p.ops.Len(), p.ops.String()),
+	}
+	for i, p := range pages {
+		objects = append(objects,
+			fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.0f %.0f] /Contents %d 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> >>", Width, Height, 6+2*i),
+			fmt.Sprintf("<< /Length %d >>\nstream\n%sendstream", p.ops.Len(), p.ops.String()))
 	}
 	var out bytes.Buffer
 	out.WriteString("%PDF-1.4\n")
@@ -63,6 +74,38 @@ func (p *Page) Bytes() []byte {
 	return out.Bytes()
 }
 
+// Wrap breaks s into lines that fit width. Line breaks in s stay.
+func Wrap(s string, size float64, bold bool, width float64) []string {
+	var lines []string
+	for _, para := range strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n") {
+		line := ""
+		for _, word := range strings.Fields(para) {
+			if line != "" && textWidth(line+" "+word, size, bold) > width {
+				lines, line = append(lines, line), ""
+			}
+			for textWidth(word, size, bold) > width { // one word longer than a line
+				r := []rune(word)
+				n := len(r)
+				for n > 1 && textWidth(string(r[:n]), size, bold) > width {
+					n--
+				}
+				if n == len(r) {
+					break
+				}
+				lines, word = append(lines, string(r[:n])), string(r[n:])
+			}
+			line = strings.TrimSpace(line + " " + word)
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// punctuation is what WinAnsi has outside Latin-1 and people type or paste.
+var punctuation = map[rune]string{
+	'–': `\226`, '—': `\227`, '‘': `\221`, '’': `\222`, '“': `\223`, '”': `\224`, '•': `\225`, '…': `\205`, '₹': "Rs ",
+}
+
 // escape converts to Latin-1 and escapes the characters special in a PDF string.
 func escape(s string) string {
 	var b strings.Builder
@@ -77,6 +120,8 @@ func escape(s string) string {
 			fmt.Fprintf(&b, "\\%03o", r)
 		case r < 32 || (r >= 127 && r < 160):
 			b.WriteByte(' ')
+		case punctuation[r] != "":
+			b.WriteString(punctuation[r])
 		default:
 			b.WriteByte('?')
 		}

@@ -15,6 +15,12 @@ import (
 	"hms_backend/internal/database"
 	"hms_backend/internal/modules/auth"
 	"hms_backend/internal/modules/billing"
+	"hms_backend/internal/modules/clinic/appointments"
+	"hms_backend/internal/modules/clinic/consultations"
+	"hms_backend/internal/modules/clinic/doctors"
+	"hms_backend/internal/modules/clinic/medicines"
+	"hms_backend/internal/modules/clinic/patients"
+	"hms_backend/internal/modules/clinic/queue"
 	"hms_backend/internal/modules/clinic/settings"
 	"hms_backend/internal/modules/platform/clinics"
 	"hms_backend/internal/modules/roles"
@@ -87,6 +93,12 @@ func Handler(d *Deps) http.Handler {
 	// Part C – clinic (tenant) data; needs a valid plan (402 otherwise).
 	care := clinic.Group("", mw.Subscribed(d.Public))
 	settings.Register(care, d.DB)
+	doctors.Register(care, d.DB)
+	patients.Register(care, d.DB)
+	appointments.Register(care, d.DB)
+	queue.Register(care, d.DB)
+	consultations.Register(care, d.DB)
+	medicines.Register(care, d.DB)
 
 	// Unknown /api routes get the JSON envelope, not net/http's text 404.
 	r.Handle("GET /api/", notFound)

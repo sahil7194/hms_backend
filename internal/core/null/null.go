@@ -31,3 +31,10 @@ func Int32(n *int32) sql.NullInt32 {
 }
 
 func Time(t time.Time) sql.NullTime { return sql.NullTime{Time: t, Valid: true} }
+
+func Int16(n *int16) sql.NullInt16 {
+	if n == nil {
+		return sql.NullInt16{}
+	}
+	return sql.NullInt16{Int16: *n, Valid: true}
+}

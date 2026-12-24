@@ -681,6 +681,7 @@ Table clinic.consultations {
   fee              numeric(12,2) [not null, default: 0, note: 'snapshot of doctor fee / follow-up fee']
   status           public.consultation_status [not null, default: 'draft']
   completed_at     timestamptz
+  cancel_reason    varchar(255)
   ~timestamps
   ~audit
 

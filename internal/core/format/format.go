@@ -115,3 +115,11 @@ func NullInt32(n sql.NullInt32) *int32 {
 	}
 	return &n.Int32
 }
+
+// NullInt16 renders a nullable small integer column.
+func NullInt16(n sql.NullInt16) *int16 {
+	if !n.Valid {
+		return nil
+	}
+	return &n.Int16
+}

@@ -72,3 +72,8 @@ func H(fn Handler) http.HandlerFunc {
 		}
 	}
 }
+
+// WithMeta writes data plus an endpoint's own meta object, e.g. { "affected_appointments": 3 }.
+func WithMeta(w http.ResponseWriter, status int, message string, data any, meta map[string]any) {
+	WriteJSON(w, status, map[string]any{"success": true, "message": message, "data": data, "meta": meta})
+}

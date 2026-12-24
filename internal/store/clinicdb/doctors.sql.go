@@ -11,6 +11,15 @@ import (
 	"time"
 )
 
+const clearDoctorSchedules = `-- name: ClearDoctorSchedules :exec
+DELETE FROM doctor_schedules WHERE doctor_id = $1
+`
+
+func (q *Queries) ClearDoctorSchedules(ctx context.Context, doctorID int64) error {
+	_, err := q.db.ExecContext(ctx, clearDoctorSchedules, doctorID)
+	return err
+}
+
 const countActiveDoctors = `-- name: CountActiveDoctors :one
 SELECT COUNT(*) FROM doctors WHERE deleted_at IS NULL AND is_active
 `
@@ -20,6 +29,506 @@ func (q *Queries) CountActiveDoctors(ctx context.Context) (int64, error) {
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const countClinicLogins = `-- name: CountClinicLogins :one
+SELECT COUNT(*) FROM users
+WHERE id = $1 AND clinic_id = $2 AND deleted_at IS NULL
+`
+
+type CountClinicLoginsParams struct {
+	UserID   int64
+	ClinicID sql.NullInt64
+}
+
+func (q *Queries) CountClinicLogins(ctx context.Context, arg CountClinicLoginsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countClinicLogins, arg.UserID, arg.ClinicID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countDoctorsMatching = `-- name: CountDoctorsMatching :one
+SELECT COUNT(*) FROM doctors d
+WHERE d.deleted_at IS NULL
+  AND (CAST($1 AS BOOLEAN) IS NULL OR d.is_active = $1)
+  AND (CAST($2 AS TEXT) IS NULL OR LOWER(d.specialization) = LOWER($2))
+  AND (CAST($3 AS TEXT) IS NULL
+       OR LOWER(d.name) LIKE '%' || LOWER($3) || '%'
+       OR LOWER(d.registration_number) LIKE '%' || LOWER($3) || '%'
+       OR d.phone_number LIKE '%' || $3 || '%')
+`
+
+type CountDoctorsMatchingParams struct {
+	IsActive       sql.NullBool
+	Specialization sql.NullString
+	Search         sql.NullString
+}
+
+func (q *Queries) CountDoctorsMatching(ctx context.Context, arg CountDoctorsMatchingParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countDoctorsMatching, arg.IsActive, arg.Specialization, arg.Search)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countDoctorsWithRegistration = `-- name: CountDoctorsWithRegistration :one
+SELECT COUNT(*) FROM doctors
+WHERE deleted_at IS NULL AND id <> $1
+  AND LOWER(registration_number) = LOWER($2)
+`
+
+type CountDoctorsWithRegistrationParams struct {
+	ExceptID           int64
+	RegistrationNumber string
+}
+
+func (q *Queries) CountDoctorsWithRegistration(ctx context.Context, arg CountDoctorsWithRegistrationParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countDoctorsWithRegistration, arg.ExceptID, arg.RegistrationNumber)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countDoctorsWithUser = `-- name: CountDoctorsWithUser :one
+SELECT COUNT(*) FROM doctors
+WHERE user_id = $1 AND id <> $2
+`
+
+type CountDoctorsWithUserParams struct {
+	UserID   sql.NullInt64
+	ExceptID int64
+}
+
+func (q *Queries) CountDoctorsWithUser(ctx context.Context, arg CountDoctorsWithUserParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countDoctorsWithUser, arg.UserID, arg.ExceptID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const createDoctor = `-- name: CreateDoctor :one
+INSERT INTO doctors (user_id, name, phone_number, email, specialization, qualification, registration_number,
+                     consultation_fee, follow_up_fee, follow_up_days, is_active, created_at, updated_at, created_by, updated_by)
+VALUES ($1, $2, $3, $4, $5,
+        $6, $7, $8, $9,
+        $10, $11, $12, $12, $13, $13)
+RETURNING id
+`
+
+type CreateDoctorParams struct {
+	UserID             sql.NullInt64
+	Name               string
+	PhoneNumber        sql.NullString
+	Email              sql.NullString
+	Specialization     sql.NullString
+	Qualification      sql.NullString
+	RegistrationNumber sql.NullString
+	ConsultationFee    string
+	FollowUpFee        string
+	FollowUpDays       int16
+	IsActive           bool
+	Now                time.Time
+	Actor              sql.NullInt64
+}
+
+func (q *Queries) CreateDoctor(ctx context.Context, arg CreateDoctorParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, createDoctor,
+		arg.UserID,
+		arg.Name,
+		arg.PhoneNumber,
+		arg.Email,
+		arg.Specialization,
+		arg.Qualification,
+		arg.RegistrationNumber,
+		arg.ConsultationFee,
+		arg.FollowUpFee,
+		arg.FollowUpDays,
+		arg.IsActive,
+		arg.Now,
+		arg.Actor,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const createDoctorLeave = `-- name: CreateDoctorLeave :one
+INSERT INTO doctor_leaves (doctor_id, leave_date, start_time, end_time, reason, created_at, created_by)
+VALUES ($1, $2, $3, $4,
+        $5, $6, $7)
+RETURNING id
+`
+
+type CreateDoctorLeaveParams struct {
+	DoctorID  int64
+	LeaveDate time.Time
+	StartTime sql.NullString
+	EndTime   sql.NullString
+	Reason    sql.NullString
+	Now       time.Time
+	Actor     sql.NullInt64
+}
+
+func (q *Queries) CreateDoctorLeave(ctx context.Context, arg CreateDoctorLeaveParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, createDoctorLeave,
+		arg.DoctorID,
+		arg.LeaveDate,
+		arg.StartTime,
+		arg.EndTime,
+		arg.Reason,
+		arg.Now,
+		arg.Actor,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const createDoctorSchedule = `-- name: CreateDoctorSchedule :one
+INSERT INTO doctor_schedules (doctor_id, day_of_week, start_time, end_time, slot_minutes, max_patients, is_active, created_at, updated_at)
+VALUES ($1, $2, $3, $4,
+        $5, $6, $7, $8, $8)
+RETURNING id, doctor_id, day_of_week, start_time, end_time, slot_minutes, max_patients, is_active, created_at, updated_at
+`
+
+type CreateDoctorScheduleParams struct {
+	DoctorID    int64
+	DayOfWeek   int16
+	StartTime   string
+	EndTime     string
+	SlotMinutes sql.NullInt16
+	MaxPatients sql.NullInt16
+	IsActive    bool
+	Now         time.Time
+}
+
+func (q *Queries) CreateDoctorSchedule(ctx context.Context, arg CreateDoctorScheduleParams) (DoctorSchedule, error) {
+	row := q.db.QueryRowContext(ctx, createDoctorSchedule,
+		arg.DoctorID,
+		arg.DayOfWeek,
+		arg.StartTime,
+		arg.EndTime,
+		arg.SlotMinutes,
+		arg.MaxPatients,
+		arg.IsActive,
+		arg.Now,
+	)
+	var i DoctorSchedule
+	err := row.Scan(
+		&i.ID,
+		&i.DoctorID,
+		&i.DayOfWeek,
+		&i.StartTime,
+		&i.EndTime,
+		&i.SlotMinutes,
+		&i.MaxPatients,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const deleteDoctorLeave = `-- name: DeleteDoctorLeave :execrows
+DELETE FROM doctor_leaves WHERE id = $1 AND doctor_id = $2
+`
+
+type DeleteDoctorLeaveParams struct {
+	ID       int64
+	DoctorID int64
+}
+
+func (q *Queries) DeleteDoctorLeave(ctx context.Context, arg DeleteDoctorLeaveParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteDoctorLeave, arg.ID, arg.DoctorID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteDoctorSchedule = `-- name: DeleteDoctorSchedule :execrows
+DELETE FROM doctor_schedules WHERE id = $1 AND doctor_id = $2
+`
+
+type DeleteDoctorScheduleParams struct {
+	ID       int64
+	DoctorID int64
+}
+
+func (q *Queries) DeleteDoctorSchedule(ctx context.Context, arg DeleteDoctorScheduleParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteDoctorSchedule, arg.ID, arg.DoctorID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const getDoctorLimit = `-- name: GetDoctorLimit :one
+SELECT cs.max_doctors
+FROM clinics c
+JOIN clinic_subscriptions cs ON cs.id = c.current_subscription_id
+WHERE c.id = $1
+`
+
+// Active doctors the clinic's current plan allows; NULL is unlimited. No row: no current plan.
+func (q *Queries) GetDoctorLimit(ctx context.Context, clinicID int64) (sql.NullInt32, error) {
+	row := q.db.QueryRowContext(ctx, getDoctorLimit, clinicID)
+	var max_doctors sql.NullInt32
+	err := row.Scan(&max_doctors)
+	return max_doctors, err
+}
+
+const listDoctorLeaves = `-- name: ListDoctorLeaves :many
+
+SELECT l.id, l.doctor_id, l.leave_date, l.start_time, l.end_time, l.reason, l.created_at, l.created_by, d.name AS doctor_name, u.name AS created_by_name
+FROM doctor_leaves l
+JOIN doctors d    ON d.id = l.doctor_id AND d.deleted_at IS NULL
+LEFT JOIN users u ON u.id = l.created_by
+WHERE (CAST($1 AS BIGINT) IS NULL OR l.id = $1)
+  AND (CAST($2 AS BIGINT) IS NULL OR l.doctor_id = $2)
+  AND (CAST($3 AS DATE) IS NULL OR l.leave_date >= $3)
+  AND (CAST($4 AS DATE) IS NULL OR l.leave_date <= $4)
+ORDER BY l.leave_date, l.start_time, l.id
+`
+
+type ListDoctorLeavesParams struct {
+	ID       sql.NullInt64
+	DoctorID sql.NullInt64
+	FromDate sql.NullTime
+	ToDate   sql.NullTime
+}
+
+type ListDoctorLeavesRow struct {
+	ID            int64
+	DoctorID      int64
+	LeaveDate     time.Time
+	StartTime     sql.NullString
+	EndTime       sql.NullString
+	Reason        sql.NullString
+	CreatedAt     time.Time
+	CreatedBy     sql.NullInt64
+	DoctorName    string
+	CreatedByName sql.NullString
+}
+
+// ---------- leaves ----------
+func (q *Queries) ListDoctorLeaves(ctx context.Context, arg ListDoctorLeavesParams) ([]ListDoctorLeavesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listDoctorLeaves,
+		arg.ID,
+		arg.DoctorID,
+		arg.FromDate,
+		arg.ToDate,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDoctorLeavesRow{}
+	for rows.Next() {
+		var i ListDoctorLeavesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.DoctorID,
+			&i.LeaveDate,
+			&i.StartTime,
+			&i.EndTime,
+			&i.Reason,
+			&i.CreatedAt,
+			&i.CreatedBy,
+			&i.DoctorName,
+			&i.CreatedByName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDoctorSchedules = `-- name: ListDoctorSchedules :many
+
+SELECT id, doctor_id, day_of_week, start_time, end_time, slot_minutes, max_patients, is_active, created_at, updated_at FROM doctor_schedules
+WHERE doctor_id = $1
+ORDER BY day_of_week, start_time, id
+`
+
+// ---------- weekly schedule ----------
+func (q *Queries) ListDoctorSchedules(ctx context.Context, doctorID int64) ([]DoctorSchedule, error) {
+	rows, err := q.db.QueryContext(ctx, listDoctorSchedules, doctorID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DoctorSchedule{}
+	for rows.Next() {
+		var i DoctorSchedule
+		if err := rows.Scan(
+			&i.ID,
+			&i.DoctorID,
+			&i.DayOfWeek,
+			&i.StartTime,
+			&i.EndTime,
+			&i.SlotMinutes,
+			&i.MaxPatients,
+			&i.IsActive,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDoctors = `-- name: ListDoctors :many
+SELECT d.id, d.user_id, d.name, d.phone_number, d.email, d.specialization, d.qualification, d.registration_number, d.consultation_fee, d.follow_up_fee, d.follow_up_days, d.is_active, d.created_at, d.updated_at, d.deleted_at, d.created_by, d.updated_by, u.name AS user_name, u.email AS user_email
+FROM doctors d
+LEFT JOIN users u ON u.id = d.user_id
+WHERE d.deleted_at IS NULL
+  AND (CAST($1 AS BIGINT) IS NULL OR d.id = $1)
+  AND (CAST($2 AS BOOLEAN) IS NULL OR d.is_active = $2)
+  AND (CAST($3 AS TEXT) IS NULL OR LOWER(d.specialization) = LOWER($3))
+  AND (CAST($4 AS TEXT) IS NULL
+       OR LOWER(d.name) LIKE '%' || LOWER($4) || '%'
+       OR LOWER(d.registration_number) LIKE '%' || LOWER($4) || '%'
+       OR d.phone_number LIKE '%' || $4 || '%')
+ORDER BY LOWER(d.name), d.id
+LIMIT $6 OFFSET $5
+`
+
+type ListDoctorsParams struct {
+	ID             sql.NullInt64
+	IsActive       sql.NullBool
+	Specialization sql.NullString
+	Search         sql.NullString
+	Offset         int32
+	Limit          int32
+}
+
+type ListDoctorsRow struct {
+	ID                 int64
+	UserID             sql.NullInt64
+	Name               string
+	PhoneNumber        sql.NullString
+	Email              sql.NullString
+	Specialization     sql.NullString
+	Qualification      sql.NullString
+	RegistrationNumber sql.NullString
+	ConsultationFee    string
+	FollowUpFee        string
+	FollowUpDays       int16
+	IsActive           bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	DeletedAt          sql.NullTime
+	CreatedBy          sql.NullInt64
+	UpdatedBy          sql.NullInt64
+	UserName           sql.NullString
+	UserEmail          sql.NullString
+}
+
+// Every filter is optional; id finds one doctor.
+func (q *Queries) ListDoctors(ctx context.Context, arg ListDoctorsParams) ([]ListDoctorsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listDoctors,
+		arg.ID,
+		arg.IsActive,
+		arg.Specialization,
+		arg.Search,
+		arg.Offset,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDoctorsRow{}
+	for rows.Next() {
+		var i ListDoctorsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Name,
+			&i.PhoneNumber,
+			&i.Email,
+			&i.Specialization,
+			&i.Qualification,
+			&i.RegistrationNumber,
+			&i.ConsultationFee,
+			&i.FollowUpFee,
+			&i.FollowUpDays,
+			&i.IsActive,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+			&i.CreatedBy,
+			&i.UpdatedBy,
+			&i.UserName,
+			&i.UserEmail,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setDoctorActive = `-- name: SetDoctorActive :exec
+UPDATE doctors SET is_active = $1, updated_at = $2, updated_by = $3
+WHERE id = $4
+`
+
+type SetDoctorActiveParams struct {
+	IsActive bool
+	Now      time.Time
+	Actor    sql.NullInt64
+	ID       int64
+}
+
+func (q *Queries) SetDoctorActive(ctx context.Context, arg SetDoctorActiveParams) error {
+	_, err := q.db.ExecContext(ctx, setDoctorActive,
+		arg.IsActive,
+		arg.Now,
+		arg.Actor,
+		arg.ID,
+	)
+	return err
+}
+
+const softDeleteDoctor = `-- name: SoftDeleteDoctor :exec
+UPDATE doctors SET deleted_at = $1, user_id = NULL, is_active = FALSE, updated_by = $2
+WHERE id = $3
+`
+
+type SoftDeleteDoctorParams struct {
+	Now   sql.NullTime
+	Actor sql.NullInt64
+	ID    int64
+}
+
+// The login is freed, so it can be linked to another profile.
+func (q *Queries) SoftDeleteDoctor(ctx context.Context, arg SoftDeleteDoctorParams) error {
+	_, err := q.db.ExecContext(ctx, softDeleteDoctor, arg.Now, arg.Actor, arg.ID)
+	return err
 }
 
 const unlinkDoctorUser = `-- name: UnlinkDoctorUser :exec
@@ -36,4 +545,125 @@ type UnlinkDoctorUserParams struct {
 func (q *Queries) UnlinkDoctorUser(ctx context.Context, arg UnlinkDoctorUserParams) error {
 	_, err := q.db.ExecContext(ctx, unlinkDoctorUser, arg.Now, arg.UserID)
 	return err
+}
+
+const updateDoctor = `-- name: UpdateDoctor :exec
+UPDATE doctors
+SET user_id = $1, name = $2, phone_number = $3, email = $4,
+    specialization = $5, qualification = $6,
+    registration_number = $7, consultation_fee = $8,
+    follow_up_fee = $9, follow_up_days = $10, is_active = $11,
+    updated_at = $12, updated_by = $13
+WHERE id = $14
+`
+
+type UpdateDoctorParams struct {
+	UserID             sql.NullInt64
+	Name               string
+	PhoneNumber        sql.NullString
+	Email              sql.NullString
+	Specialization     sql.NullString
+	Qualification      sql.NullString
+	RegistrationNumber sql.NullString
+	ConsultationFee    string
+	FollowUpFee        string
+	FollowUpDays       int16
+	IsActive           bool
+	Now                time.Time
+	Actor              sql.NullInt64
+	ID                 int64
+}
+
+func (q *Queries) UpdateDoctor(ctx context.Context, arg UpdateDoctorParams) error {
+	_, err := q.db.ExecContext(ctx, updateDoctor,
+		arg.UserID,
+		arg.Name,
+		arg.PhoneNumber,
+		arg.Email,
+		arg.Specialization,
+		arg.Qualification,
+		arg.RegistrationNumber,
+		arg.ConsultationFee,
+		arg.FollowUpFee,
+		arg.FollowUpDays,
+		arg.IsActive,
+		arg.Now,
+		arg.Actor,
+		arg.ID,
+	)
+	return err
+}
+
+const updateDoctorLeave = `-- name: UpdateDoctorLeave :exec
+UPDATE doctor_leaves
+SET leave_date = $1, start_time = $2, end_time = $3, reason = $4
+WHERE id = $5
+`
+
+type UpdateDoctorLeaveParams struct {
+	LeaveDate time.Time
+	StartTime sql.NullString
+	EndTime   sql.NullString
+	Reason    sql.NullString
+	ID        int64
+}
+
+func (q *Queries) UpdateDoctorLeave(ctx context.Context, arg UpdateDoctorLeaveParams) error {
+	_, err := q.db.ExecContext(ctx, updateDoctorLeave,
+		arg.LeaveDate,
+		arg.StartTime,
+		arg.EndTime,
+		arg.Reason,
+		arg.ID,
+	)
+	return err
+}
+
+const updateDoctorSchedule = `-- name: UpdateDoctorSchedule :one
+UPDATE doctor_schedules
+SET day_of_week = $1, start_time = $2, end_time = $3,
+    slot_minutes = $4, max_patients = $5, is_active = $6,
+    updated_at = $7
+WHERE id = $8 AND doctor_id = $9
+RETURNING id, doctor_id, day_of_week, start_time, end_time, slot_minutes, max_patients, is_active, created_at, updated_at
+`
+
+type UpdateDoctorScheduleParams struct {
+	DayOfWeek   int16
+	StartTime   string
+	EndTime     string
+	SlotMinutes sql.NullInt16
+	MaxPatients sql.NullInt16
+	IsActive    bool
+	Now         time.Time
+	ID          int64
+	DoctorID    int64
+}
+
+func (q *Queries) UpdateDoctorSchedule(ctx context.Context, arg UpdateDoctorScheduleParams) (DoctorSchedule, error) {
+	row := q.db.QueryRowContext(ctx, updateDoctorSchedule,
+		arg.DayOfWeek,
+		arg.StartTime,
+		arg.EndTime,
+		arg.SlotMinutes,
+		arg.MaxPatients,
+		arg.IsActive,
+		arg.Now,
+		arg.ID,
+		arg.DoctorID,
+	)
+	var i DoctorSchedule
+	err := row.Scan(
+		&i.ID,
+		&i.DoctorID,
+		&i.DayOfWeek,
+		&i.StartTime,
+		&i.EndTime,
+		&i.SlotMinutes,
+		&i.MaxPatients,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }

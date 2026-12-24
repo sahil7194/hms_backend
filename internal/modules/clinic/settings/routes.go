@@ -18,6 +18,7 @@ import (
 // Register mounts the routes on a group that already runs the tenant gate.
 func Register(r *router.Router, db *database.DB) {
 	c := &Controller{db: db}
-	r.Handle("GET /clinic/settings", c.Show, middleware.Require(perm.SettingsView))
+	// Doctors print prescriptions with the clinic's header and footer.
+	r.Handle("GET /clinic/settings", c.Show, middleware.RequireAny(perm.SettingsView, perm.ConsultationView))
 	r.Handle("PUT /clinic/settings", c.Update, middleware.Require(perm.SettingsUpdate))
 }

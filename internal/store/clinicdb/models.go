@@ -970,6 +970,7 @@ type Consultation struct {
 	UpdatedAt      time.Time
 	CreatedBy      sql.NullInt64
 	UpdatedBy      sql.NullInt64
+	CancelReason   sql.NullString
 }
 
 type Coupon struct {

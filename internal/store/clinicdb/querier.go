@@ -7,24 +7,113 @@ package clinicdb
 import (
 	"context"
 	"database/sql"
+	"time"
 )
 
 type Querier interface {
+	ClearDoctorSchedules(ctx context.Context, doctorID int64) error
+	ClearPrescriptionItems(ctx context.Context, consultationID int64) error
+	CloseConsultation(ctx context.Context, arg CloseConsultationParams) error
 	CountActiveDoctors(ctx context.Context) (int64, error)
+	CountAppointments(ctx context.Context, arg CountAppointmentsParams) (int64, error)
+	CountAppointmentsByDay(ctx context.Context, arg CountAppointmentsByDayParams) ([]CountAppointmentsByDayRow, error)
+	CountClinicLogins(ctx context.Context, arg CountClinicLoginsParams) (int64, error)
+	CountConsultations(ctx context.Context, arg CountConsultationsParams) (int64, error)
 	CountDoctors(ctx context.Context) (int64, error)
+	CountDoctorsMatching(ctx context.Context, arg CountDoctorsMatchingParams) (int64, error)
+	CountDoctorsWithRegistration(ctx context.Context, arg CountDoctorsWithRegistrationParams) (int64, error)
+	CountDoctorsWithUser(ctx context.Context, arg CountDoctorsWithUserParams) (int64, error)
+	CountMedicines(ctx context.Context, arg CountMedicinesParams) (int64, error)
+	CountMedicinesNamed(ctx context.Context, arg CountMedicinesNamedParams) (int64, error)
+	CountOpenTokens(ctx context.Context, arg CountOpenTokensParams) (int64, error)
+	// Completed visits to a doctor in a date range, to decide the follow-up fee.
+	CountPaidVisits(ctx context.Context, arg CountPaidVisitsParams) (int64, error)
+	// Deleted patients count too: a code is never given out twice.
+	CountPatientCodes(ctx context.Context, patientCode string) (int64, error)
 	CountPatients(ctx context.Context) (int64, error)
+	CountPatientsMatching(ctx context.Context, arg CountPatientsMatchingParams) (int64, error)
+	CountTokens(ctx context.Context, arg CountTokensParams) (int64, error)
+	CreateAppointment(ctx context.Context, arg CreateAppointmentParams) (int64, error)
+	CreateConsultation(ctx context.Context, arg CreateConsultationParams) (int64, error)
+	CreateDoctor(ctx context.Context, arg CreateDoctorParams) (int64, error)
+	CreateDoctorLeave(ctx context.Context, arg CreateDoctorLeaveParams) (int64, error)
+	CreateDoctorSchedule(ctx context.Context, arg CreateDoctorScheduleParams) (DoctorSchedule, error)
+	CreateMedicine(ctx context.Context, arg CreateMedicineParams) (Medicine, error)
+	CreatePatient(ctx context.Context, arg CreatePatientParams) (int64, error)
+	CreatePrescriptionItem(ctx context.Context, arg CreatePrescriptionItemParams) (PrescriptionItem, error)
+	CreateToken(ctx context.Context, arg CreateTokenParams) (int64, error)
+	DeleteDoctorLeave(ctx context.Context, arg DeleteDoctorLeaveParams) (int64, error)
+	DeleteDoctorSchedule(ctx context.Context, arg DeleteDoctorScheduleParams) (int64, error)
+	DeletePrescriptionItem(ctx context.Context, arg DeletePrescriptionItemParams) (int64, error)
 	GetDoctorIDByUser(ctx context.Context, userID sql.NullInt64) (int64, error)
+	// Active doctors the clinic's current plan allows; NULL is unlimited. No row: no current plan.
+	GetDoctorLimit(ctx context.Context, clinicID int64) (sql.NullInt32, error)
+	GetMedicine(ctx context.Context, id int64) (Medicine, error)
 	// Tenant queries: unqualified table names, resolved through the clinic's search_path
 	// (clinic_<id>, public), so public tables such as users can be joined by name.
 	GetSettings(ctx context.Context) (GetSettingsRow, error)
+	// Every filter is optional; id finds one appointment. In time order, or newest first for a patient's history.
+	ListAppointments(ctx context.Context, arg ListAppointmentsParams) ([]ListAppointmentsRow, error)
+	// Every filter is optional; id or queue_token_id finds one. Newest visit first, or by follow-up date.
+	ListConsultations(ctx context.Context, arg ListConsultationsParams) ([]ListConsultationsRow, error)
+	// ---------- leaves ----------
+	ListDoctorLeaves(ctx context.Context, arg ListDoctorLeavesParams) ([]ListDoctorLeavesRow, error)
+	// ---------- weekly schedule ----------
+	ListDoctorSchedules(ctx context.Context, doctorID int64) ([]DoctorSchedule, error)
+	// Every filter is optional; id finds one doctor.
+	ListDoctors(ctx context.Context, arg ListDoctorsParams) ([]ListDoctorsRow, error)
+	// Names starting with the search text come first (autocomplete), then alphabetical.
+	ListMedicines(ctx context.Context, arg ListMedicinesParams) ([]Medicine, error)
+	// Items across a patient's visits, newest visit first; cancelled visits are left out.
+	ListPatientPrescriptions(ctx context.Context, patientID int64) ([]ListPatientPrescriptionsRow, error)
+	// Every filter is optional; id or patient_code finds one patient. phone_digits is a phone typed in the
+	// search box, matched from the start with or without +91.
+	// sort: full_name | last_visit_date | created_at, "-" for descending (default -created_at).
+	ListPatients(ctx context.Context, arg ListPatientsParams) ([]ListPatientsRow, error)
+	// Same phone, and the same first or last name.
+	ListPossibleDuplicates(ctx context.Context, arg ListPossibleDuplicatesParams) ([]ListPossibleDuplicatesRow, error)
+	// ---------- prescription items ----------
+	ListPrescriptionItems(ctx context.Context, consultationID int64) ([]PrescriptionItem, error)
+	ListQueueCounters(ctx context.Context, queueDate time.Time) ([]ListQueueCountersRow, error)
+	// What holds a doctor's day: everything not cancelled or missed (same rule as appointments_slot_key).
+	ListTakenTimes(ctx context.Context, arg ListTakenTimesParams) ([]ListTakenTimesRow, error)
+	// Every filter is optional; id finds one token. In calling order, or newest first for history.
+	ListTokens(ctx context.Context, arg ListTokensParams) ([]ListTokensRow, error)
+	// Held until commit by every booking, check-in and queue change, so two requests cannot take the same
+	// slot, token number or last doctor seat.
+	LockClinic(ctx context.Context) (int64, error)
+	// Row lock until commit; taken before reading a consultation that is about to change.
+	LockConsultation(ctx context.Context, id int64) (int64, error)
+	MoveToken(ctx context.Context, arg MoveTokenParams) error
+	SaveVitals(ctx context.Context, arg SaveVitalsParams) error
 	// Inserts used by the demo seeder (cmd/seed demo). Module APIs bring their own queries.
 	SeedDoctor(ctx context.Context, arg SeedDoctorParams) (int64, error)
 	SeedDoctorLeave(ctx context.Context, arg SeedDoctorLeaveParams) error
 	SeedDoctorSchedule(ctx context.Context, arg SeedDoctorScheduleParams) error
 	SeedMedicine(ctx context.Context, arg SeedMedicineParams) error
 	SeedPatient(ctx context.Context, arg SeedPatientParams) error
+	// cancel_reason is kept when none is given.
+	SetAppointmentStatus(ctx context.Context, arg SetAppointmentStatusParams) error
+	SetDoctorActive(ctx context.Context, arg SetDoctorActiveParams) error
+	SetPrescriptionItemOrder(ctx context.Context, arg SetPrescriptionItemOrderParams) error
+	SetQueueCounter(ctx context.Context, arg SetQueueCounterParams) error
+	SetTokenPriority(ctx context.Context, arg SetTokenPriorityParams) error
+	SetTokenStatus(ctx context.Context, arg SetTokenStatusParams) error
+	SoftDeleteAppointment(ctx context.Context, arg SoftDeleteAppointmentParams) error
+	// The login is freed, so it can be linked to another profile.
+	SoftDeleteDoctor(ctx context.Context, arg SoftDeleteDoctorParams) error
+	SoftDeletePatient(ctx context.Context, arg SoftDeletePatientParams) (int64, error)
+	TouchConsultation(ctx context.Context, arg TouchConsultationParams) error
 	// The login was deleted; the doctor profile stays.
 	UnlinkDoctorUser(ctx context.Context, arg UnlinkDoctorUserParams) error
+	UpdateAppointment(ctx context.Context, arg UpdateAppointmentParams) error
+	UpdateConsultation(ctx context.Context, arg UpdateConsultationParams) error
+	UpdateDoctor(ctx context.Context, arg UpdateDoctorParams) error
+	UpdateDoctorLeave(ctx context.Context, arg UpdateDoctorLeaveParams) error
+	UpdateDoctorSchedule(ctx context.Context, arg UpdateDoctorScheduleParams) (DoctorSchedule, error)
+	UpdateMedicine(ctx context.Context, arg UpdateMedicineParams) (Medicine, error)
+	UpdatePatient(ctx context.Context, arg UpdatePatientParams) (int64, error)
+	UpdatePrescriptionItem(ctx context.Context, arg UpdatePrescriptionItemParams) (PrescriptionItem, error)
 	UpdateSettings(ctx context.Context, arg UpdateSettingsParams) error
 }
 
