@@ -7,11 +7,8 @@ package clinicdb
 import (
 	"database/sql"
 	"database/sql/driver"
-	"encoding/json"
 	"fmt"
 	"time"
-
-	"github.com/sqlc-dev/pqtype"
 )
 
 type AppointmentSource string
@@ -840,6 +837,25 @@ func AllSubscriptionStatusValues() []SubscriptionStatus {
 	}
 }
 
+type Appointment struct {
+	ID              int64
+	PatientID       int64
+	DoctorID        int64
+	AppointmentDate time.Time
+	StartTime       sql.NullString
+	EndTime         sql.NullString
+	Type            AppointmentType
+	Source          AppointmentSource
+	Status          AppointmentStatus
+	Reason          sql.NullString
+	CancelReason    sql.NullString
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	DeletedAt       sql.NullTime
+	CreatedBy       sql.NullInt64
+	UpdatedBy       sql.NullInt64
+}
+
 type Clinic struct {
 	ID                    int64
 	Name                  string
@@ -877,6 +893,71 @@ type ClinicSubscription struct {
 	UpdatedAt          time.Time
 }
 
+type Consultation struct {
+	ID             int64
+	QueueTokenID   int64
+	PatientID      int64
+	DoctorID       int64
+	VisitDate      time.Time
+	ChiefComplaint sql.NullString
+	History        sql.NullString
+	Examination    sql.NullString
+	Diagnosis      sql.NullString
+	Advice         sql.NullString
+	FollowUpDate   sql.NullTime
+	Fee            string
+	Status         ConsultationStatus
+	CompletedAt    sql.NullTime
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	CreatedBy      sql.NullInt64
+	UpdatedBy      sql.NullInt64
+}
+
+type Doctor struct {
+	ID                 int64
+	UserID             sql.NullInt64
+	Name               string
+	PhoneNumber        sql.NullString
+	Email              sql.NullString
+	Specialization     sql.NullString
+	Qualification      sql.NullString
+	RegistrationNumber sql.NullString
+	ConsultationFee    string
+	FollowUpFee        string
+	FollowUpDays       int16
+	IsActive           bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	DeletedAt          sql.NullTime
+	CreatedBy          sql.NullInt64
+	UpdatedBy          sql.NullInt64
+}
+
+type DoctorLeafe struct {
+	ID        int64
+	DoctorID  int64
+	LeaveDate time.Time
+	StartTime sql.NullString
+	EndTime   sql.NullString
+	Reason    sql.NullString
+	CreatedAt time.Time
+	CreatedBy sql.NullInt64
+}
+
+type DoctorSchedule struct {
+	ID          int64
+	DoctorID    int64
+	DayOfWeek   int16
+	StartTime   string
+	EndTime     string
+	SlotMinutes sql.NullInt16
+	MaxPatients sql.NullInt16
+	IsActive    bool
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
 type Invoice struct {
 	ID                   int64
 	InvoiceNumber        string
@@ -897,6 +978,20 @@ type Invoice struct {
 	UpdatedAt            time.Time
 }
 
+type Medicine struct {
+	ID                  int64
+	Name                string
+	GenericName         sql.NullString
+	Form                sql.NullString
+	Strength            sql.NullString
+	DefaultDosage       sql.NullString
+	DefaultFrequency    sql.NullString
+	DefaultDurationDays sql.NullInt16
+	IsActive            bool
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+}
+
 type PasswordReset struct {
 	ID        int64
 	UserID    int64
@@ -904,6 +999,32 @@ type PasswordReset struct {
 	ExpiresAt time.Time
 	UsedAt    sql.NullTime
 	CreatedAt time.Time
+}
+
+type Patient struct {
+	ID                    int64
+	PatientCode           string
+	FirstName             string
+	LastName              sql.NullString
+	Gender                NullGender
+	DateOfBirth           sql.NullTime
+	AgeYears              sql.NullInt16
+	PhoneNumber           sql.NullString
+	Email                 sql.NullString
+	BloodGroup            sql.NullString
+	Address               sql.NullString
+	City                  sql.NullString
+	PinCode               sql.NullString
+	AbhaNumber            sql.NullString
+	EmergencyContactName  sql.NullString
+	EmergencyContactPhone sql.NullString
+	Allergies             sql.NullString
+	Notes                 sql.NullString
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+	DeletedAt             sql.NullTime
+	CreatedBy             sql.NullInt64
+	UpdatedBy             sql.NullInt64
 }
 
 type Payment struct {
@@ -914,7 +1035,7 @@ type Payment struct {
 	PaymentStatus  PaymentStatus
 	Gateway        sql.NullString
 	GatewayRef     sql.NullString
-	GatewayPayload pqtype.NullRawMessage
+	GatewayPayload sql.NullString
 	PaidAt         sql.NullTime
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
@@ -928,6 +1049,45 @@ type Permission struct {
 	Description sql.NullString
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+}
+
+type PrescriptionItem struct {
+	ID             int64
+	ConsultationID int64
+	MedicineID     sql.NullInt64
+	MedicineName   string
+	Dosage         sql.NullString
+	Frequency      sql.NullString
+	DurationDays   sql.NullInt16
+	Timing         sql.NullString
+	Instructions   sql.NullString
+	SortOrder      int16
+	CreatedAt      time.Time
+}
+
+type QueueCounter struct {
+	DoctorID  int64
+	QueueDate time.Time
+	LastToken int32
+}
+
+type QueueToken struct {
+	ID            int64
+	QueueDate     time.Time
+	DoctorID      int64
+	PatientID     int64
+	AppointmentID sql.NullInt64
+	TokenNumber   int32
+	Priority      int16
+	Status        QueueStatus
+	CheckedInAt   time.Time
+	CalledAt      sql.NullTime
+	StartedAt     sql.NullTime
+	CompletedAt   sql.NullTime
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	CreatedBy     sql.NullInt64
+	UpdatedBy     sql.NullInt64
 }
 
 type Role struct {
@@ -973,7 +1133,7 @@ type SubscriptionPlan struct {
 	ValidityMonths int16
 	MaxDoctors     sql.NullInt32
 	MaxUsers       sql.NullInt32
-	Features       json.RawMessage
+	Features       string
 	IsActive       bool
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
@@ -1012,4 +1172,19 @@ type UserSession struct {
 	ExpiresAt        time.Time
 	RevokedAt        sql.NullTime
 	CreatedAt        time.Time
+}
+
+type Vital struct {
+	ID              int64
+	ConsultationID  int64
+	HeightCm        sql.NullString
+	WeightKg        sql.NullString
+	TemperatureC    sql.NullString
+	PulseBpm        sql.NullInt16
+	BpSystolic      sql.NullInt16
+	BpDiastolic     sql.NullInt16
+	Spo2Percent     sql.NullInt16
+	RespiratoryRate sql.NullInt16
+	RecordedBy      sql.NullInt64
+	RecordedAt      time.Time
 }

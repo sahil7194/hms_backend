@@ -11,23 +11,58 @@ import (
 	"time"
 )
 
+const countClinics = `-- name: CountClinics :one
+SELECT COUNT(*) FROM clinics c
+WHERE c.deleted_at IS NULL
+  AND (CAST($1 AS TEXT) IS NULL
+       OR LOWER(c.name) LIKE '%' || LOWER($1) || '%'
+       OR LOWER(c.slug) LIKE '%' || LOWER($1) || '%'
+       OR LOWER(c.city) LIKE '%' || LOWER($1) || '%'
+       OR LOWER(c.email) LIKE '%' || LOWER($1) || '%')
+  AND (CAST($2 AS TEXT) IS NULL OR CAST(c.status AS TEXT) = $2)
+  AND (CAST($3 AS TEXT) IS NULL OR CAST(c.org_type AS TEXT) = $3)
+`
+
+type CountClinicsParams struct {
+	Search  sql.NullString
+	Status  sql.NullString
+	OrgType sql.NullString
+}
+
+func (q *Queries) CountClinics(ctx context.Context, arg CountClinicsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countClinics, arg.Search, arg.Status, arg.OrgType)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createClinic = `-- name: CreateClinic :one
-INSERT INTO clinics (name, slug, org_type, schema_name, status, timezone, created_at, updated_at)
+INSERT INTO clinics (name, slug, org_type, schema_name, status, timezone, email, phone_number, address, city, state,
+                     pin_code, gstin, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5,
-        $6, $7, $7)
+        $6, $7, $8, $9, $10,
+        $11, $12, $13, $14, $14)
 RETURNING id, name, slug, org_type, schema_name, status, timezone, current_subscription_id, email, phone_number, address, city, state, pin_code, gstin, created_at, updated_at, deleted_at
 `
 
 type CreateClinicParams struct {
-	Name       string
-	Slug       string
-	OrgType    OrgType
-	SchemaName string
-	Status     ClinicStatus
-	Timezone   string
-	Now        time.Time
+	Name        string
+	Slug        string
+	OrgType     OrgType
+	SchemaName  string
+	Status      ClinicStatus
+	Timezone    string
+	Email       sql.NullString
+	PhoneNumber sql.NullString
+	Address     sql.NullString
+	City        sql.NullString
+	State       sql.NullString
+	PinCode     sql.NullString
+	Gstin       sql.NullString
+	Now         time.Time
 }
 
+// schema_name is set right after with SetClinicSchemaName (it is derived from the id).
 func (q *Queries) CreateClinic(ctx context.Context, arg CreateClinicParams) (Clinic, error) {
 	row := q.db.QueryRowContext(ctx, createClinic,
 		arg.Name,
@@ -36,8 +71,119 @@ func (q *Queries) CreateClinic(ctx context.Context, arg CreateClinicParams) (Cli
 		arg.SchemaName,
 		arg.Status,
 		arg.Timezone,
+		arg.Email,
+		arg.PhoneNumber,
+		arg.Address,
+		arg.City,
+		arg.State,
+		arg.PinCode,
+		arg.Gstin,
 		arg.Now,
 	)
+	var i Clinic
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.OrgType,
+		&i.SchemaName,
+		&i.Status,
+		&i.Timezone,
+		&i.CurrentSubscriptionID,
+		&i.Email,
+		&i.PhoneNumber,
+		&i.Address,
+		&i.City,
+		&i.State,
+		&i.PinCode,
+		&i.Gstin,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
+const getClinic = `-- name: GetClinic :one
+SELECT c.id, c.name, c.slug, c.org_type, c.schema_name, c.status, c.timezone, c.current_subscription_id, c.email, c.phone_number, c.address, c.city, c.state, c.pin_code, c.gstin, c.created_at, c.updated_at, c.deleted_at,
+       cs.status     AS sub_status,
+       cs.valid_from AS sub_valid_from,
+       cs.valid_till AS sub_valid_till,
+       p.id          AS plan_id,
+       p.code        AS plan_code,
+       p.name        AS plan_name
+FROM clinics c
+LEFT JOIN clinic_subscriptions cs ON cs.id = c.current_subscription_id
+LEFT JOIN subscription_plans p    ON p.id = cs.subscription_plan_id
+WHERE c.id = $1 AND c.deleted_at IS NULL
+`
+
+type GetClinicRow struct {
+	ID                    int64
+	Name                  string
+	Slug                  string
+	OrgType               OrgType
+	SchemaName            string
+	Status                ClinicStatus
+	Timezone              string
+	CurrentSubscriptionID sql.NullInt64
+	Email                 sql.NullString
+	PhoneNumber           sql.NullString
+	Address               sql.NullString
+	City                  sql.NullString
+	State                 sql.NullString
+	PinCode               sql.NullString
+	Gstin                 sql.NullString
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+	DeletedAt             sql.NullTime
+	SubStatus             NullSubscriptionStatus
+	SubValidFrom          sql.NullTime
+	SubValidTill          sql.NullTime
+	PlanID                sql.NullInt64
+	PlanCode              sql.NullString
+	PlanName              sql.NullString
+}
+
+func (q *Queries) GetClinic(ctx context.Context, id int64) (GetClinicRow, error) {
+	row := q.db.QueryRowContext(ctx, getClinic, id)
+	var i GetClinicRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.OrgType,
+		&i.SchemaName,
+		&i.Status,
+		&i.Timezone,
+		&i.CurrentSubscriptionID,
+		&i.Email,
+		&i.PhoneNumber,
+		&i.Address,
+		&i.City,
+		&i.State,
+		&i.PinCode,
+		&i.Gstin,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+		&i.SubStatus,
+		&i.SubValidFrom,
+		&i.SubValidTill,
+		&i.PlanID,
+		&i.PlanCode,
+		&i.PlanName,
+	)
+	return i, err
+}
+
+const getClinicBySlug = `-- name: GetClinicBySlug :one
+SELECT id, name, slug, org_type, schema_name, status, timezone, current_subscription_id, email, phone_number, address, city, state, pin_code, gstin, created_at, updated_at, deleted_at FROM clinics
+WHERE LOWER(slug) = LOWER($1) AND deleted_at IS NULL
+`
+
+func (q *Queries) GetClinicBySlug(ctx context.Context, slug string) (Clinic, error) {
+	row := q.db.QueryRowContext(ctx, getClinicBySlug, slug)
 	var i Clinic
 	err := row.Scan(
 		&i.ID,
@@ -124,4 +270,230 @@ func (q *Queries) ListClinicSchemas(ctx context.Context) ([]ListClinicSchemasRow
 		return nil, err
 	}
 	return items, nil
+}
+
+const listClinics = `-- name: ListClinics :many
+SELECT c.id, c.name, c.slug, c.org_type, c.schema_name, c.status, c.timezone, c.current_subscription_id, c.email, c.phone_number, c.address, c.city, c.state, c.pin_code, c.gstin, c.created_at, c.updated_at, c.deleted_at,
+       cs.status     AS sub_status,
+       cs.valid_from AS sub_valid_from,
+       cs.valid_till AS sub_valid_till,
+       p.id          AS plan_id,
+       p.code        AS plan_code,
+       p.name        AS plan_name
+FROM clinics c
+LEFT JOIN clinic_subscriptions cs ON cs.id = c.current_subscription_id
+LEFT JOIN subscription_plans p    ON p.id = cs.subscription_plan_id
+WHERE c.deleted_at IS NULL
+  AND (CAST($1 AS TEXT) IS NULL
+       OR LOWER(c.name) LIKE '%' || LOWER($1) || '%'
+       OR LOWER(c.slug) LIKE '%' || LOWER($1) || '%'
+       OR LOWER(c.city) LIKE '%' || LOWER($1) || '%'
+       OR LOWER(c.email) LIKE '%' || LOWER($1) || '%')
+  AND (CAST($2 AS TEXT) IS NULL OR CAST(c.status AS TEXT) = $2)
+  AND (CAST($3 AS TEXT) IS NULL OR CAST(c.org_type AS TEXT) = $3)
+ORDER BY
+  CASE WHEN CAST($4 AS TEXT) = 'name' THEN c.name END ASC,
+  CASE WHEN CAST($4 AS TEXT) = '-name' THEN c.name END DESC,
+  CASE WHEN CAST($4 AS TEXT) = 'created_at' THEN c.created_at END ASC,
+  c.created_at DESC, c.id DESC
+LIMIT $6 OFFSET $5
+`
+
+type ListClinicsParams struct {
+	Search  sql.NullString
+	Status  sql.NullString
+	OrgType sql.NullString
+	Sort    string
+	Offset  int32
+	Limit   int32
+}
+
+type ListClinicsRow struct {
+	ID                    int64
+	Name                  string
+	Slug                  string
+	OrgType               OrgType
+	SchemaName            string
+	Status                ClinicStatus
+	Timezone              string
+	CurrentSubscriptionID sql.NullInt64
+	Email                 sql.NullString
+	PhoneNumber           sql.NullString
+	Address               sql.NullString
+	City                  sql.NullString
+	State                 sql.NullString
+	PinCode               sql.NullString
+	Gstin                 sql.NullString
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+	DeletedAt             sql.NullTime
+	SubStatus             NullSubscriptionStatus
+	SubValidFrom          sql.NullTime
+	SubValidTill          sql.NullTime
+	PlanID                sql.NullInt64
+	PlanCode              sql.NullString
+	PlanName              sql.NullString
+}
+
+// sort: name | -name | created_at | -created_at (default -created_at).
+func (q *Queries) ListClinics(ctx context.Context, arg ListClinicsParams) ([]ListClinicsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listClinics,
+		arg.Search,
+		arg.Status,
+		arg.OrgType,
+		arg.Sort,
+		arg.Offset,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListClinicsRow{}
+	for rows.Next() {
+		var i ListClinicsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Slug,
+			&i.OrgType,
+			&i.SchemaName,
+			&i.Status,
+			&i.Timezone,
+			&i.CurrentSubscriptionID,
+			&i.Email,
+			&i.PhoneNumber,
+			&i.Address,
+			&i.City,
+			&i.State,
+			&i.PinCode,
+			&i.Gstin,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+			&i.SubStatus,
+			&i.SubValidFrom,
+			&i.SubValidTill,
+			&i.PlanID,
+			&i.PlanCode,
+			&i.PlanName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setClinicCurrentSubscription = `-- name: SetClinicCurrentSubscription :exec
+UPDATE clinics SET current_subscription_id = $1, updated_at = $2
+WHERE id = $3
+`
+
+type SetClinicCurrentSubscriptionParams struct {
+	SubscriptionID sql.NullInt64
+	Now            time.Time
+	ID             int64
+}
+
+func (q *Queries) SetClinicCurrentSubscription(ctx context.Context, arg SetClinicCurrentSubscriptionParams) error {
+	_, err := q.db.ExecContext(ctx, setClinicCurrentSubscription, arg.SubscriptionID, arg.Now, arg.ID)
+	return err
+}
+
+const setClinicSchemaName = `-- name: SetClinicSchemaName :exec
+UPDATE clinics SET schema_name = $1
+WHERE id = $2
+`
+
+type SetClinicSchemaNameParams struct {
+	SchemaName string
+	ID         int64
+}
+
+func (q *Queries) SetClinicSchemaName(ctx context.Context, arg SetClinicSchemaNameParams) error {
+	_, err := q.db.ExecContext(ctx, setClinicSchemaName, arg.SchemaName, arg.ID)
+	return err
+}
+
+const softDeleteClinic = `-- name: SoftDeleteClinic :exec
+UPDATE clinics SET deleted_at = $1, updated_at = $1
+WHERE id = $2 AND deleted_at IS NULL
+`
+
+type SoftDeleteClinicParams struct {
+	Now sql.NullTime
+	ID  int64
+}
+
+func (q *Queries) SoftDeleteClinic(ctx context.Context, arg SoftDeleteClinicParams) error {
+	_, err := q.db.ExecContext(ctx, softDeleteClinic, arg.Now, arg.ID)
+	return err
+}
+
+const updateClinic = `-- name: UpdateClinic :execrows
+UPDATE clinics
+SET name = $1, org_type = $2, timezone = $3,
+    email = $4, phone_number = $5, address = $6,
+    city = $7, state = $8, pin_code = $9, gstin = $10,
+    updated_at = $11
+WHERE id = $12 AND deleted_at IS NULL
+`
+
+type UpdateClinicParams struct {
+	Name        string
+	OrgType     OrgType
+	Timezone    string
+	Email       sql.NullString
+	PhoneNumber sql.NullString
+	Address     sql.NullString
+	City        sql.NullString
+	State       sql.NullString
+	PinCode     sql.NullString
+	Gstin       sql.NullString
+	Now         time.Time
+	ID          int64
+}
+
+func (q *Queries) UpdateClinic(ctx context.Context, arg UpdateClinicParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateClinic,
+		arg.Name,
+		arg.OrgType,
+		arg.Timezone,
+		arg.Email,
+		arg.PhoneNumber,
+		arg.Address,
+		arg.City,
+		arg.State,
+		arg.PinCode,
+		arg.Gstin,
+		arg.Now,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const updateClinicStatus = `-- name: UpdateClinicStatus :exec
+UPDATE clinics SET status = $1, updated_at = $2
+WHERE id = $3 AND deleted_at IS NULL
+`
+
+type UpdateClinicStatusParams struct {
+	Status ClinicStatus
+	Now    time.Time
+	ID     int64
+}
+
+func (q *Queries) UpdateClinicStatus(ctx context.Context, arg UpdateClinicStatusParams) error {
+	_, err := q.db.ExecContext(ctx, updateClinicStatus, arg.Status, arg.Now, arg.ID)
+	return err
 }

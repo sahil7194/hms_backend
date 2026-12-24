@@ -7,11 +7,8 @@ package publicdb
 import (
 	"database/sql"
 	"database/sql/driver"
-	"encoding/json"
 	"fmt"
 	"time"
-
-	"github.com/sqlc-dev/pqtype"
 )
 
 type AppointmentSource string
@@ -914,7 +911,7 @@ type Payment struct {
 	PaymentStatus  PaymentStatus
 	Gateway        sql.NullString
 	GatewayRef     sql.NullString
-	GatewayPayload pqtype.NullRawMessage
+	GatewayPayload sql.NullString
 	PaidAt         sql.NullTime
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
@@ -959,7 +956,7 @@ type SubscriptionPlan struct {
 	ValidityMonths int16
 	MaxDoctors     sql.NullInt32
 	MaxUsers       sql.NullInt32
-	Features       json.RawMessage
+	Features       string
 	IsActive       bool
 	CreatedAt      time.Time
 	UpdatedAt      time.Time

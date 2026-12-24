@@ -19,8 +19,9 @@ var (
 // clinic_id is null for platform (SSS) users. The schema name is never in the
 // token; the server maps clinic_id to it.
 type Claims struct {
-	ClinicID *int64   `json:"clinic_id"`
-	Perms    []string `json:"perms"`
+	ClinicID  *int64   `json:"clinic_id"`
+	Perms     []string `json:"perms"`
+	SessionID int64    `json:"sid,omitempty"` // user_sessions.id this token was issued for
 	jwt.RegisteredClaims
 }
 
@@ -35,16 +36,20 @@ func NewJWTManager(secret, issuer string, ttl time.Duration) *JWTManager {
 	return &JWTManager{secret: []byte(secret), issuer: issuer, ttl: ttl, now: time.Now}
 }
 
-// Issue signs an access token. It returns the token and when it expires.
-func (m *JWTManager) Issue(userID int64, clinicID *int64, perms []string) (string, time.Time, error) {
+// TTL is how long an access token lives.
+func (m *JWTManager) TTL() time.Duration { return m.ttl }
+
+// Issue signs an access token for a session. It returns the token and when it expires.
+func (m *JWTManager) Issue(userID int64, clinicID *int64, perms []string, sessionID int64) (string, time.Time, error) {
 	now := m.now()
 	exp := now.Add(m.ttl)
 	if perms == nil {
 		perms = []string{}
 	}
 	claims := Claims{
-		ClinicID: clinicID,
-		Perms:    perms,
+		ClinicID:  clinicID,
+		Perms:     perms,
+		SessionID: sessionID,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   strconv.FormatInt(userID, 10),
 			Issuer:    m.issuer,

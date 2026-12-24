@@ -17,6 +17,7 @@ const (
 	CodeInvalidCredentials  Code = "INVALID_CREDENTIALS"
 	CodeSubscriptionExpired Code = "SUBSCRIPTION_EXPIRED"
 	CodeForbidden           Code = "FORBIDDEN"
+	CodeUserInactive        Code = "USER_INACTIVE"
 	CodeClinicSuspended     Code = "CLINIC_SUSPENDED"
 	CodeNotFound            Code = "NOT_FOUND"
 	CodeConflict            Code = "CONFLICT"

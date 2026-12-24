@@ -10,7 +10,7 @@ Stack: `net/http` (Go 1.22+ routing) · `database/sql` with **PostgreSQL** (pgx)
 ```bash
 cp .env.example .env          # set JWT_SECRET (openssl rand -hex 32)
 make db-up                    # PostgreSQL in docker (or set DB_DRIVER=sqlite DB_URL=hms.db)
-make migrate-up && make tenant-up && make seed
+make migrate-up && make seed        # add `make seed-demo` for the frontend demo logins
 make run                      # http://localhost:8080/up
 ```
 
@@ -20,7 +20,7 @@ make run                      # http://localhost:8080/up
 cmd/
   api/            HTTP server
   migrate/        up | down | status | force <v>, and the same under "tenant"
-  seed/           permissions (from internal/core/perm)
+  seed/           reference data (permissions, roles, plans) + demo world
 db/
   migrations/
     postgres/{public,tenant}/   source of truth (sqlc reads these)

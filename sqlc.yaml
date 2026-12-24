@@ -15,6 +15,19 @@ sql:
         emit_empty_slices: true
         emit_enum_valid_method: true
         emit_all_enum_values: true
+        # TIME as "HH:MM:SS" text: pgx returns it as a string and SQLite stores text.
+        overrides:
+          - db_type: "pg_catalog.time"
+            go_type: "string"
+          - db_type: "pg_catalog.time"
+            nullable: true
+            go_type: "database/sql.NullString"
+          # JSON as text: SQLite's json_valid() rejects BLOBs, and pgx accepts text for jsonb.
+          - db_type: "jsonb"
+            go_type: "string"
+          - db_type: "jsonb"
+            nullable: true
+            go_type: "database/sql.NullString"
   - name: clinic
     engine: postgresql
     # public is included so tenant tables can use public enums.
@@ -31,3 +44,16 @@ sql:
         emit_empty_slices: true
         emit_enum_valid_method: true
         emit_all_enum_values: true
+        # TIME as "HH:MM:SS" text: pgx returns it as a string and SQLite stores text.
+        overrides:
+          - db_type: "pg_catalog.time"
+            go_type: "string"
+          - db_type: "pg_catalog.time"
+            nullable: true
+            go_type: "database/sql.NullString"
+          # JSON as text: SQLite's json_valid() rejects BLOBs, and pgx accepts text for jsonb.
+          - db_type: "jsonb"
+            go_type: "string"
+          - db_type: "jsonb"
+            nullable: true
+            go_type: "database/sql.NullString"

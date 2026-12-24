@@ -32,7 +32,7 @@ func Authenticate(jwt *auth.JWTManager) router.Middleware {
 				return
 			}
 			userID, _ := claims.UserID() // checked by Parse
-			p := auth.NewPrincipal(userID, claims.ClinicID, claims.Perms)
+			p := auth.NewPrincipal(userID, claims.ClinicID, claims.Perms, claims.SessionID)
 			next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), p)))
 		})
 	}

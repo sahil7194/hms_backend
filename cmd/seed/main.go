@@ -1,10 +1,15 @@
-// Command seed writes the fixed reference data. Safe to re-run.
+// Command seed writes data.
+//
+//	seed        reference data: permissions, platform roles, plans (safe to re-run)
+//	seed demo   reference data + the frontend mock world (platform users, 8 clinics with
+//	            their tenant schemas, Sunrise staff, doctors, patients, medicines); skips if present
 package main
 
 import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -27,11 +32,19 @@ func main() {
 	}
 	defer db.Close()
 
-	n, err := seed.Permissions(ctx, db, time.Now().UTC())
+	log := func(f string, a ...any) { fmt.Printf(f+"\n", a...) }
+	now := time.Now().UTC()
+	switch arg := strings.Join(os.Args[1:], " "); arg {
+	case "":
+		err = seed.Reference(ctx, db, now, log)
+	case "demo":
+		err = seed.Demo(ctx, cfg.DB, db, now, log)
+	default:
+		err = fmt.Errorf("unknown argument %q (use: seed | seed demo)", arg)
+	}
 	if err != nil {
 		fail(err)
 	}
-	fmt.Printf("permissions: %d upserted\n", n)
 }
 
 func fail(err error) {

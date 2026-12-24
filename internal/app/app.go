@@ -7,12 +7,15 @@ import (
 	"time"
 
 	"hms_backend/internal/config"
-	"hms_backend/internal/core/auth"
+	coreauth "hms_backend/internal/core/auth"
 	"hms_backend/internal/core/httpx"
+	"hms_backend/internal/core/mail"
 	mw "hms_backend/internal/core/middleware"
 	"hms_backend/internal/core/router"
 	"hms_backend/internal/database"
+	"hms_backend/internal/modules/auth"
 	"hms_backend/internal/modules/clinic/settings"
+	"hms_backend/internal/modules/platform/clinics"
 	"hms_backend/internal/store/publicdb"
 )
 
@@ -21,7 +24,8 @@ type Deps struct {
 	Cfg    config.Config
 	DB     *database.DB
 	Public *publicdb.Queries
-	JWT    *auth.JWTManager
+	JWT    *coreauth.JWTManager
+	Mailer mail.Sender
 }
 
 func NewDeps(cfg config.Config, db *database.DB) *Deps {
@@ -29,7 +33,8 @@ func NewDeps(cfg config.Config, db *database.DB) *Deps {
 		Cfg:    cfg,
 		DB:     db,
 		Public: publicdb.New(db.DB),
-		JWT:    auth.NewJWTManager(cfg.Auth.JWTSecret, cfg.App.Name, cfg.Auth.AccessTokenTTL),
+		JWT:    coreauth.NewJWTManager(cfg.Auth.JWTSecret, cfg.App.Name, cfg.Auth.AccessTokenTTL),
+		Mailer: mail.LogSender{},
 	}
 }
 
@@ -47,16 +52,19 @@ func Handler(d *Deps) http.Handler {
 	v1 := r.Group("/api/v1")
 	authed := v1.Group("", mw.Authenticate(d.JWT))
 
-	// Part A – auth & access: modules/auth, modules/access (next).
-	_ = authed
+	clinicSvc := clinics.NewService(d.Cfg.DB, d.DB, d.Public)
+
+	// Part A – auth & access.
+	auth.Register(v1, authed, auth.NewService(d.Cfg, d.DB, d.Public, d.JWT, d.Mailer))
 
 	// Part B – platform.
 	platform := authed.Group("/platform", mw.PlatformOnly)
-	_ = platform
+	clinics.RegisterPlatform(platform, clinicSvc)
 
 	// Part C – clinic (tenant).
 	clinic := authed.Group("", mw.Tenant(d.Public))
 	settings.Register(clinic, d.DB)
+	clinics.RegisterClinic(clinic, clinicSvc)
 
 	// Unknown /api routes get the JSON envelope, not net/http's text 404.
 	r.Handle("GET /api/", notFound)

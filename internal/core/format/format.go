@@ -65,3 +65,23 @@ func Ref(id sql.NullInt64, name sql.NullString) *IDName {
 	}
 	return &IDName{ID: id.Int64, Name: name.String}
 }
+
+// Date renders a DATE column as DD-MM-YYYY.
+func Date(t time.Time) string { return t.Format(DateLayout) }
+
+func NullDate(t sql.NullTime) *string {
+	if !t.Valid {
+		return nil
+	}
+	s := Date(t.Time)
+	return &s
+}
+
+// ParseDate reads DD-MM-YYYY.
+func ParseDate(s string) (time.Time, error) { return time.Parse(DateLayout, s) }
+
+// Today is the calendar date now in tz, as a UTC midnight time (how DATE columns are stored).
+func Today(tz string) time.Time {
+	y, m, d := time.Now().In(Location(tz)).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}

@@ -6,12 +6,22 @@ package clinicdb
 
 import (
 	"context"
+	"database/sql"
 )
 
 type Querier interface {
+	CountDoctors(ctx context.Context) (int64, error)
+	CountPatients(ctx context.Context) (int64, error)
+	GetDoctorIDByUser(ctx context.Context, userID sql.NullInt64) (int64, error)
 	// Tenant queries: unqualified table names, resolved through the clinic's search_path
 	// (clinic_<id>, public), so public tables such as users can be joined by name.
 	GetSettings(ctx context.Context) (GetSettingsRow, error)
+	// Inserts used by the demo seeder (cmd/seed demo). Module APIs bring their own queries.
+	SeedDoctor(ctx context.Context, arg SeedDoctorParams) (int64, error)
+	SeedDoctorLeave(ctx context.Context, arg SeedDoctorLeaveParams) error
+	SeedDoctorSchedule(ctx context.Context, arg SeedDoctorScheduleParams) error
+	SeedMedicine(ctx context.Context, arg SeedMedicineParams) error
+	SeedPatient(ctx context.Context, arg SeedPatientParams) error
 	UpdateSettings(ctx context.Context, arg UpdateSettingsParams) error
 }
 

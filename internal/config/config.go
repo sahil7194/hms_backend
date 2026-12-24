@@ -26,6 +26,8 @@ type App struct {
 	Name string
 	Env  string // local | test | staging | production
 	Port string
+	// Frontend base URL, used in links sent by email (password reset).
+	FrontendURL string
 	// Browser origins allowed to call the API (comma-separated). In local env any
 	// http://localhost:<port> origin is allowed as well.
 	CORSAllowedOrigins []string
@@ -56,6 +58,7 @@ func Load() (Config, error) {
 			Name:               env("APP_NAME", "HMS"),
 			Env:                env("APP_ENV", "local"),
 			Port:               env("APP_PORT", "8080"),
+			FrontendURL:        strings.TrimRight(env("APP_FRONTEND_URL", "http://localhost:4200"), "/"),
 			CORSAllowedOrigins: splitList(env("CORS_ALLOWED_ORIGINS", "http://localhost:4200")),
 		},
 		DB: DB{
@@ -68,7 +71,7 @@ func Load() (Config, error) {
 			JWTSecret:        os.Getenv("JWT_SECRET"),
 			AccessTokenTTL:   time.Duration(envInt("JWT_ACCESS_TTL_MINUTES", 15, &errs)) * time.Minute,
 			RefreshTokenTTL:  time.Duration(envInt("JWT_REFRESH_TTL_DAYS", 30, &errs)) * 24 * time.Hour,
-			PasswordResetTTL: time.Duration(envInt("PASSWORD_RESET_TTL_MINUTES", 60, &errs)) * time.Minute,
+			PasswordResetTTL: time.Duration(envInt("PASSWORD_RESET_TTL_MINUTES", 30, &errs)) * time.Minute,
 		},
 	}
 	if err := cfg.DB.Validate(); err != nil {

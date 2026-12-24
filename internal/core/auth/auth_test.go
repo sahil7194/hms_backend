@@ -8,7 +8,7 @@ import (
 func TestJWTRoundTrip(t *testing.T) {
 	m := NewJWTManager("0123456789abcdef0123456789abcdef", "HMS", time.Minute)
 	clinic := int64(7)
-	token, exp, err := m.Issue(42, &clinic, []string{"patient.view"})
+	token, exp, err := m.Issue(42, &clinic, []string{"patient.view"}, 0)
 	if err != nil || time.Until(exp) <= 0 {
 		t.Fatal(err)
 	}
@@ -21,7 +21,7 @@ func TestJWTRoundTrip(t *testing.T) {
 		t.Fatalf("claims %+v", c)
 	}
 
-	platform, _, _ := m.Issue(1, nil, nil)
+	platform, _, _ := m.Issue(1, nil, nil, 0)
 	if c, err := m.Parse(platform); err != nil || c.ClinicID != nil {
 		t.Fatalf("platform token: %+v %v", c, err)
 	}
@@ -29,7 +29,7 @@ func TestJWTRoundTrip(t *testing.T) {
 
 func TestJWTRejects(t *testing.T) {
 	m := NewJWTManager("0123456789abcdef0123456789abcdef", "HMS", time.Minute)
-	token, _, _ := m.Issue(1, nil, nil)
+	token, _, _ := m.Issue(1, nil, nil, 0)
 
 	other := NewJWTManager("ffffffffffffffffffffffffffffffff", "HMS", time.Minute)
 	if _, err := other.Parse(token); err != ErrInvalidToken {

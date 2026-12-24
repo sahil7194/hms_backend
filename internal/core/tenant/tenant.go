@@ -49,13 +49,19 @@ func Tx(ctx context.Context, d *database.DB, fn func(q *clinicdb.Queries) error)
 	if !ok {
 		return fmt.Errorf("tenant.Tx called outside a tenant route")
 	}
+	return TxSchema(ctx, d, t.Schema, fn)
+}
+
+// TxSchema is Tx for a clinic named explicitly, for code outside tenant routes
+// (login looking up the doctor profile, platform screens, the seeder).
+func TxSchema(ctx context.Context, d *database.DB, schema string, fn func(q *clinicdb.Queries) error) error {
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after commit
 
-	if err := scope(ctx, d, tx, t.Schema); err != nil {
+	if err := scope(ctx, d, tx, schema); err != nil {
 		return err
 	}
 	if err := fn(clinicdb.New(tx)); err != nil {

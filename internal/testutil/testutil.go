@@ -59,7 +59,7 @@ func DBConfig(t testing.TB) config.DB {
 // Config is an app config for tests, using the test database.
 func Config(t testing.TB) config.Config {
 	return config.Config{
-		App:  config.App{Name: "HMS", Env: "test", Port: "0"},
+		App:  config.App{Name: "HMS", Env: "test", Port: "0", FrontendURL: "http://localhost:4200"},
 		DB:   DBConfig(t),
 		Auth: config.Auth{JWTSecret: jwtSecret, AccessTokenTTL: 15 * time.Minute, RefreshTokenTTL: 24 * time.Hour, PasswordResetTTL: time.Hour},
 	}
@@ -168,7 +168,7 @@ func Bearer(t testing.TB, cfg config.Config, u publicdb.User, perms ...string) s
 		clinicID = &u.ClinicID.Int64
 	}
 	jwt := auth.NewJWTManager(cfg.Auth.JWTSecret, cfg.App.Name, cfg.Auth.AccessTokenTTL)
-	token, _, err := jwt.Issue(u.ID, clinicID, perms)
+	token, _, err := jwt.Issue(u.ID, clinicID, perms, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

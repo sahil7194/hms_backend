@@ -10,24 +10,66 @@ import (
 )
 
 type Querier interface {
+	AssignUserRole(ctx context.Context, arg AssignUserRoleParams) error
+	CountClinicUsers(ctx context.Context, arg CountClinicUsersParams) (int64, error)
+	CountClinics(ctx context.Context, arg CountClinicsParams) (int64, error)
+	// schema_name is set right after with SetClinicSchemaName (it is derived from the id).
 	CreateClinic(ctx context.Context, arg CreateClinicParams) (Clinic, error)
+	CreatePasswordReset(ctx context.Context, arg CreatePasswordResetParams) error
+	CreateRole(ctx context.Context, arg CreateRoleParams) (Role, error)
+	CreateSession(ctx context.Context, arg CreateSessionParams) (UserSession, error)
+	CreateSubscription(ctx context.Context, arg CreateSubscriptionParams) (ClinicSubscription, error)
 	// Queries must run on both PostgreSQL and SQLite:
 	//   * pass times from Go (no now()), use CAST(x AS type) not x::type,
 	//   * LOWER(a) = LOWER(b) / LIKE instead of ILIKE.
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
+	GetActiveSessionByHash(ctx context.Context, arg GetActiveSessionByHashParams) (UserSession, error)
+	GetClinic(ctx context.Context, id int64) (GetClinicRow, error)
+	GetClinicBySlug(ctx context.Context, slug string) (Clinic, error)
 	// Per-request tenant gate: the only clinic columns the middleware needs.
 	GetClinicTenant(ctx context.Context, id int64) (GetClinicTenantRow, error)
-	// Login lookup: email alone identifies the user (unique among live rows).
+	GetPlan(ctx context.Context, id int64) (SubscriptionPlan, error)
+	GetPlanByCode(ctx context.Context, code string) (SubscriptionPlan, error)
+	// clinic_id NULL = platform role.
+	GetRoleByCode(ctx context.Context, arg GetRoleByCodeParams) (Role, error)
+	// Email alone identifies the user (unique among live rows).
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetUserByID(ctx context.Context, id int64) (User, error)
+	// Login with email (case-insensitive) or E.164 phone number.
+	GetUserByLogin(ctx context.Context, login string) (User, error)
+	GetValidPasswordReset(ctx context.Context, arg GetValidPasswordResetParams) (GetValidPasswordResetRow, error)
+	// Adds one permission (by code) to a role; unknown codes are ignored.
+	GrantPermission(ctx context.Context, arg GrantPermissionParams) error
+	// A new link makes older unused ones useless.
+	InvalidatePasswordResets(ctx context.Context, arg InvalidatePasswordResetsParams) error
+	ListActiveSessions(ctx context.Context, arg ListActiveSessionsParams) ([]UserSession, error)
 	// Clinics whose schema must be kept migrated.
 	ListClinicSchemas(ctx context.Context) ([]ListClinicSchemasRow, error)
+	ListClinicUsers(ctx context.Context, arg ListClinicUsersParams) ([]User, error)
+	// sort: name | -name | created_at | -created_at (default -created_at).
+	ListClinics(ctx context.Context, arg ListClinicsParams) ([]ListClinicsRow, error)
 	ListPermissions(ctx context.Context, scope sql.NullString) ([]Permission, error)
 	// Permission codes put in the access token at login / refresh.
 	ListUserPermissionCodes(ctx context.Context, userID int64) ([]string, error)
+	ListUserRoles(ctx context.Context, userID int64) ([]ListUserRolesRow, error)
+	MarkPasswordResetUsed(ctx context.Context, arg MarkPasswordResetUsedParams) error
+	RevokeAllSessions(ctx context.Context, arg RevokeAllSessionsParams) error
+	RevokeOtherSessions(ctx context.Context, arg RevokeOtherSessionsParams) (int64, error)
+	RevokeSession(ctx context.Context, arg RevokeSessionParams) (int64, error)
+	RevokeSessionByHash(ctx context.Context, arg RevokeSessionByHashParams) (int64, error)
+	// New refresh token on the same row, so the session id (and "is_current") stays stable.
+	RotateSession(ctx context.Context, arg RotateSessionParams) error
+	SetClinicCurrentSubscription(ctx context.Context, arg SetClinicCurrentSubscriptionParams) error
+	SetClinicSchemaName(ctx context.Context, arg SetClinicSchemaNameParams) error
+	SoftDeleteClinic(ctx context.Context, arg SoftDeleteClinicParams) error
 	TouchUserLogin(ctx context.Context, arg TouchUserLoginParams) error
+	UpdateClinic(ctx context.Context, arg UpdateClinicParams) (int64, error)
+	UpdateClinicStatus(ctx context.Context, arg UpdateClinicStatusParams) error
+	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error
 	// Seeded from internal/core/perm; safe to re-run.
 	UpsertPermission(ctx context.Context, arg UpsertPermissionParams) error
+	// Seeded plans; safe to re-run.
+	UpsertPlan(ctx context.Context, arg UpsertPlanParams) (SubscriptionPlan, error)
 }
 
 var _ Querier = (*Queries)(nil)

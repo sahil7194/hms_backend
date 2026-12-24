@@ -11,6 +11,52 @@ import (
 	"time"
 )
 
+const assignUserRole = `-- name: AssignUserRole :exec
+INSERT INTO user_roles (user_id, role_id, created_at, created_by)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (user_id, role_id) DO NOTHING
+`
+
+type AssignUserRoleParams struct {
+	UserID    int64
+	RoleID    int64
+	Now       time.Time
+	CreatedBy sql.NullInt64
+}
+
+func (q *Queries) AssignUserRole(ctx context.Context, arg AssignUserRoleParams) error {
+	_, err := q.db.ExecContext(ctx, assignUserRole,
+		arg.UserID,
+		arg.RoleID,
+		arg.Now,
+		arg.CreatedBy,
+	)
+	return err
+}
+
+const countClinicUsers = `-- name: CountClinicUsers :one
+SELECT COUNT(*) FROM users
+WHERE clinic_id = $1 AND deleted_at IS NULL
+  AND (CAST($2 AS TEXT) IS NULL
+       OR LOWER(name) LIKE '%' || LOWER($2) || '%'
+       OR LOWER(email) LIKE '%' || LOWER($2) || '%'
+       OR phone_number LIKE '%' || $2 || '%')
+  AND (CAST($3 AS BOOLEAN) IS NULL OR is_active = $3)
+`
+
+type CountClinicUsersParams struct {
+	ClinicID sql.NullInt64
+	Search   sql.NullString
+	IsActive sql.NullBool
+}
+
+func (q *Queries) CountClinicUsers(ctx context.Context, arg CountClinicUsersParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countClinicUsers, arg.ClinicID, arg.Search, arg.IsActive)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createUser = `-- name: CreateUser :one
 
 INSERT INTO users (clinic_id, name, email, phone_number, password_hash, is_active, created_by, updated_by, created_at, updated_at)
@@ -68,7 +114,7 @@ SELECT id, clinic_id, name, email, phone_number, password_hash, is_active, last_
 WHERE LOWER(email) = LOWER($1) AND deleted_at IS NULL
 `
 
-// Login lookup: email alone identifies the user (unique among live rows).
+// Email alone identifies the user (unique among live rows).
 func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error) {
 	row := q.db.QueryRowContext(ctx, getUserByEmail, email)
 	var i User
@@ -116,6 +162,99 @@ func (q *Queries) GetUserByID(ctx context.Context, id int64) (User, error) {
 	return i, err
 }
 
+const getUserByLogin = `-- name: GetUserByLogin :one
+SELECT id, clinic_id, name, email, phone_number, password_hash, is_active, last_login_at, created_at, updated_at, deleted_at, created_by, updated_by FROM users
+WHERE (LOWER(email) = LOWER($1) OR phone_number = $1)
+  AND deleted_at IS NULL
+ORDER BY id
+LIMIT 1
+`
+
+// Login with email (case-insensitive) or E.164 phone number.
+func (q *Queries) GetUserByLogin(ctx context.Context, login string) (User, error) {
+	row := q.db.QueryRowContext(ctx, getUserByLogin, login)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.ClinicID,
+		&i.Name,
+		&i.Email,
+		&i.PhoneNumber,
+		&i.PasswordHash,
+		&i.IsActive,
+		&i.LastLoginAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+		&i.CreatedBy,
+		&i.UpdatedBy,
+	)
+	return i, err
+}
+
+const listClinicUsers = `-- name: ListClinicUsers :many
+SELECT id, clinic_id, name, email, phone_number, password_hash, is_active, last_login_at, created_at, updated_at, deleted_at, created_by, updated_by FROM users
+WHERE clinic_id = $1 AND deleted_at IS NULL
+  AND (CAST($2 AS TEXT) IS NULL
+       OR LOWER(name) LIKE '%' || LOWER($2) || '%'
+       OR LOWER(email) LIKE '%' || LOWER($2) || '%'
+       OR phone_number LIKE '%' || $2 || '%')
+  AND (CAST($3 AS BOOLEAN) IS NULL OR is_active = $3)
+ORDER BY created_at DESC, id DESC
+LIMIT $5 OFFSET $4
+`
+
+type ListClinicUsersParams struct {
+	ClinicID sql.NullInt64
+	Search   sql.NullString
+	IsActive sql.NullBool
+	Offset   int32
+	Limit    int32
+}
+
+func (q *Queries) ListClinicUsers(ctx context.Context, arg ListClinicUsersParams) ([]User, error) {
+	rows, err := q.db.QueryContext(ctx, listClinicUsers,
+		arg.ClinicID,
+		arg.Search,
+		arg.IsActive,
+		arg.Offset,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []User{}
+	for rows.Next() {
+		var i User
+		if err := rows.Scan(
+			&i.ID,
+			&i.ClinicID,
+			&i.Name,
+			&i.Email,
+			&i.PhoneNumber,
+			&i.PasswordHash,
+			&i.IsActive,
+			&i.LastLoginAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+			&i.CreatedBy,
+			&i.UpdatedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUserPermissionCodes = `-- name: ListUserPermissionCodes :many
 SELECT DISTINCT p.code
 FROM user_roles ur
@@ -150,6 +289,43 @@ func (q *Queries) ListUserPermissionCodes(ctx context.Context, userID int64) ([]
 	return items, nil
 }
 
+const listUserRoles = `-- name: ListUserRoles :many
+SELECT r.id, r.code, r.name
+FROM user_roles ur
+JOIN roles r ON r.id = ur.role_id AND r.deleted_at IS NULL
+WHERE ur.user_id = $1
+ORDER BY r.id
+`
+
+type ListUserRolesRow struct {
+	ID   int64
+	Code string
+	Name string
+}
+
+func (q *Queries) ListUserRoles(ctx context.Context, userID int64) ([]ListUserRolesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listUserRoles, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUserRolesRow{}
+	for rows.Next() {
+		var i ListUserRolesRow
+		if err := rows.Scan(&i.ID, &i.Code, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const touchUserLogin = `-- name: TouchUserLogin :exec
 UPDATE users SET last_login_at = $1
 WHERE id = $2
@@ -162,5 +338,21 @@ type TouchUserLoginParams struct {
 
 func (q *Queries) TouchUserLogin(ctx context.Context, arg TouchUserLoginParams) error {
 	_, err := q.db.ExecContext(ctx, touchUserLogin, arg.Now, arg.ID)
+	return err
+}
+
+const updateUserPassword = `-- name: UpdateUserPassword :exec
+UPDATE users SET password_hash = $1, updated_at = $2
+WHERE id = $3
+`
+
+type UpdateUserPasswordParams struct {
+	PasswordHash string
+	Now          time.Time
+	ID           int64
+}
+
+func (q *Queries) UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error {
+	_, err := q.db.ExecContext(ctx, updateUserPassword, arg.PasswordHash, arg.Now, arg.ID)
 	return err
 }
