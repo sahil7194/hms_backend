@@ -60,3 +60,15 @@ func List[T any](w http.ResponseWriter, message string, items []T, meta *Meta) {
 	}
 	WriteJSON(w, http.StatusOK, successBody{Success: true, Message: message, Data: items, Meta: meta})
 }
+
+// Handler is a controller method that returns its error instead of writing it.
+type Handler func(w http.ResponseWriter, r *http.Request) error
+
+// H adapts a Handler for router.Handle: a returned error goes through WriteError.
+func H(fn Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := fn(w, r); err != nil {
+			WriteError(w, r, err)
+		}
+	}
+}

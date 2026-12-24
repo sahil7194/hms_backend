@@ -70,6 +70,15 @@ func TxSchema(ctx context.Context, d *database.DB, schema string, fn func(q *cli
 	return tx.Commit()
 }
 
+// Bind points an open transaction at a clinic schema, for the few writes that touch
+// public and clinic tables together. Public tables stay reachable by name.
+func Bind(ctx context.Context, d *database.DB, tx *sql.Tx, schema string) (*clinicdb.Queries, error) {
+	if err := scope(ctx, d, tx, schema); err != nil {
+		return nil, err
+	}
+	return clinicdb.New(tx), nil
+}
+
 func scope(ctx context.Context, d *database.DB, tx *sql.Tx, schema string) error {
 	if !d.IsPostgres() {
 		return nil

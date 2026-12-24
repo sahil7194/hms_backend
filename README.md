@@ -35,14 +35,17 @@ internal/
   core/
     httpx/        {success,message,data} envelope, error codes, Decode, ListQuery, DB error mapping
     auth/         JWT {sub, clinic_id, perms}, bcrypt, opaque tokens, Principal
-    middleware/   Authenticate, PlatformOnly, Tenant, Require(perm), CORS, Recover, RequestLog
+    middleware/   Authenticate, PlatformOnly, Tenant, Subscribed, Require(perm), CORS, Recover, RequestLog
     tenant/       tenant.Tx (search_path per transaction), Provision (schema + migrations)
     router/       prefix groups + middleware on ServeMux
     perm/         permission codes (§D2)
     format/       DD-MM-YYYY, HH:mm, clinic-timezone timestamps, {id,name}
   modules/
-    auth/ access/          Part A   (next)
-    platform/…             Part B   (next)
+    auth/                  A1  login, tokens, sessions, passwords
+    users/ roles/          A2–A3  one service each for /… (own clinic) and /platform/… (SSS)
+    platform/clinics       B1  onboarding, clinic profile
+    billing/               B2–B5  plans, subscriptions, invoices, payments, webhook, expiry job
+    identity/              user objects shared by the modules above
     clinic/settings        Part C1  ← template for new modules
   app/            wires everything into one http.Handler
   testutil/       test DB, clinics, users, tokens, request helper
@@ -66,6 +69,8 @@ Steps: write the migration (postgres **and** sqlite) → queries in `db/queries/
 
 * `users.clinic_id` null = platform (SSS) user, set = clinic user. The token carries `clinic_id`, never a schema.
 * `middleware.Tenant` loads the clinic (403 `CLINIC_SUSPENDED` if not active) and stores its schema in the context.
+* `middleware.Subscribed` answers 402 `SUBSCRIPTION_EXPIRED` on Part C routes when no plan covers today. The API
+  process expires ended subscriptions hourly (`billing.RunExpiry`).
 * Every Part C query runs inside `tenant.Tx`, which on PostgreSQL sets
   `search_path = clinic_<id>, public` for that transaction only.
 * New clinic: `tenant.Provision` creates the schema and runs `db/migrations/postgres/tenant` in it.

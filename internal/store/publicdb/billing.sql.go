@@ -11,6 +11,311 @@ import (
 	"time"
 )
 
+const cancelSubscription = `-- name: CancelSubscription :exec
+UPDATE clinic_subscriptions
+SET status = 'cancelled', cancelled_at = $1, auto_renew = FALSE, updated_at = $2
+WHERE id = $3
+`
+
+type CancelSubscriptionParams struct {
+	CancelledAt sql.NullTime
+	Now         time.Time
+	ID          int64
+}
+
+func (q *Queries) CancelSubscription(ctx context.Context, arg CancelSubscriptionParams) error {
+	_, err := q.db.ExecContext(ctx, cancelSubscription, arg.CancelledAt, arg.Now, arg.ID)
+	return err
+}
+
+const countInvoices = `-- name: CountInvoices :one
+SELECT COUNT(*) FROM invoices i
+WHERE (CAST($1 AS BIGINT) IS NULL OR i.clinic_id = $1)
+  AND (CAST($2 AS BIGINT) IS NULL OR i.clinic_subscription_id = $2)
+  AND (CAST($3 AS TEXT) IS NULL OR CAST(i.status AS TEXT) = $3)
+  AND (CAST($4 AS BOOLEAN) = FALSE OR i.status <> 'draft')
+  AND (CAST($5 AS TIMESTAMPTZ) IS NULL OR i.issued_at >= $5)
+  AND (CAST($6 AS TIMESTAMPTZ) IS NULL OR i.issued_at < $6)
+  AND (CAST($7 AS DATE) IS NULL
+       OR (i.status IN ('issued', 'partially_paid') AND i.due_date < $7))
+`
+
+type CountInvoicesParams struct {
+	ClinicID       sql.NullInt64
+	SubscriptionID sql.NullInt64
+	Status         sql.NullString
+	HideDrafts     bool
+	FromTime       sql.NullTime
+	ToTime         sql.NullTime
+	OverdueOn      sql.NullTime
+}
+
+func (q *Queries) CountInvoices(ctx context.Context, arg CountInvoicesParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countInvoices,
+		arg.ClinicID,
+		arg.SubscriptionID,
+		arg.Status,
+		arg.HideDrafts,
+		arg.FromTime,
+		arg.ToTime,
+		arg.OverdueOn,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countPayments = `-- name: CountPayments :one
+SELECT COUNT(*)
+FROM payments pay
+JOIN invoices i ON i.id = pay.invoice_id
+JOIN clinics c  ON c.id = i.clinic_id
+WHERE (CAST($1 AS BIGINT) IS NULL OR pay.invoice_id = $1)
+  AND (CAST($2 AS BIGINT) IS NULL OR i.clinic_id = $2)
+  AND (CAST($3 AS TEXT) IS NULL OR CAST(pay.payment_status AS TEXT) = $3)
+  AND (CAST($4 AS TEXT) IS NULL OR CAST(pay.payment_mode AS TEXT) = $4)
+  AND (CAST($5 AS TIMESTAMPTZ) IS NULL OR COALESCE(pay.paid_at, pay.created_at) >= $5)
+  AND (CAST($6 AS TIMESTAMPTZ) IS NULL OR COALESCE(pay.paid_at, pay.created_at) < $6)
+`
+
+type CountPaymentsParams struct {
+	InvoiceID     sql.NullInt64
+	ClinicID      sql.NullInt64
+	PaymentStatus sql.NullString
+	PaymentMode   sql.NullString
+	FromTime      sql.NullTime
+	ToTime        sql.NullTime
+}
+
+func (q *Queries) CountPayments(ctx context.Context, arg CountPaymentsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countPayments,
+		arg.InvoiceID,
+		arg.ClinicID,
+		arg.PaymentStatus,
+		arg.PaymentMode,
+		arg.FromTime,
+		arg.ToTime,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countPlanClinics = `-- name: CountPlanClinics :one
+SELECT COUNT(DISTINCT clinic_id) FROM clinic_subscriptions
+WHERE subscription_plan_id = $1 AND status IN ('trial', 'active')
+`
+
+// Clinics with a running or upcoming subscription on this plan.
+func (q *Queries) CountPlanClinics(ctx context.Context, planID int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countPlanClinics, planID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countPlans = `-- name: CountPlans :one
+SELECT COUNT(*) FROM subscription_plans p
+WHERE p.deleted_at IS NULL
+  AND (CAST($1 AS BOOLEAN) IS NULL OR p.is_active = $1)
+  AND (CAST($2 AS TEXT) IS NULL
+       OR LOWER(p.name) LIKE '%' || LOWER($2) || '%'
+       OR LOWER(p.code) LIKE '%' || LOWER($2) || '%')
+`
+
+type CountPlansParams struct {
+	IsActive sql.NullBool
+	Search   sql.NullString
+}
+
+func (q *Queries) CountPlans(ctx context.Context, arg CountPlansParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countPlans, arg.IsActive, arg.Search)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countSubscriptions = `-- name: CountSubscriptions :one
+SELECT COUNT(*)
+FROM clinic_subscriptions cs
+JOIN clinics c            ON c.id = cs.clinic_id
+JOIN subscription_plans p ON p.id = cs.subscription_plan_id
+WHERE c.deleted_at IS NULL
+  AND (CAST($1 AS BIGINT) IS NULL OR cs.clinic_id = $1)
+  AND (CAST($2 AS BIGINT) IS NULL OR cs.subscription_plan_id = $2)
+  AND (CAST($3 AS TEXT) IS NULL OR CAST(cs.status AS TEXT) = $3)
+  AND (CAST($4 AS DATE) IS NULL
+       OR (cs.status IN ('trial', 'active') AND cs.valid_till >= $5 AND cs.valid_till <= $4))
+`
+
+type CountSubscriptionsParams struct {
+	ClinicID     sql.NullInt64
+	PlanID       sql.NullInt64
+	Status       sql.NullString
+	ExpiringTill sql.NullTime
+	Today        time.Time
+}
+
+func (q *Queries) CountSubscriptions(ctx context.Context, arg CountSubscriptionsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countSubscriptions,
+		arg.ClinicID,
+		arg.PlanID,
+		arg.Status,
+		arg.ExpiringTill,
+		arg.Today,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const createInvoice = `-- name: CreateInvoice :one
+
+INSERT INTO invoices (invoice_number, clinic_id, clinic_subscription_id, billing_name, billing_gstin, subtotal, tax_amount,
+                      total_amount, status, issued_at, due_date, paid_at, note, created_at, updated_at)
+VALUES ($1, $2, $3, $4,
+        $5, $6, $7, $8, $9,
+        $10, $11, $12, $13, $14, $14)
+RETURNING id
+`
+
+type CreateInvoiceParams struct {
+	InvoiceNumber        string
+	ClinicID             int64
+	ClinicSubscriptionID int64
+	BillingName          string
+	BillingGstin         sql.NullString
+	Subtotal             string
+	TaxAmount            string
+	TotalAmount          string
+	Status               InvoiceStatus
+	IssuedAt             sql.NullTime
+	DueDate              sql.NullTime
+	PaidAt               sql.NullTime
+	Note                 sql.NullString
+	Now                  time.Time
+}
+
+// ---------- invoices ----------
+// invoice_number is set right after with SetInvoiceNumber (it is derived from the id).
+func (q *Queries) CreateInvoice(ctx context.Context, arg CreateInvoiceParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, createInvoice,
+		arg.InvoiceNumber,
+		arg.ClinicID,
+		arg.ClinicSubscriptionID,
+		arg.BillingName,
+		arg.BillingGstin,
+		arg.Subtotal,
+		arg.TaxAmount,
+		arg.TotalAmount,
+		arg.Status,
+		arg.IssuedAt,
+		arg.DueDate,
+		arg.PaidAt,
+		arg.Note,
+		arg.Now,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const createPayment = `-- name: CreatePayment :one
+
+INSERT INTO payments (invoice_id, amount, payment_mode, payment_status, gateway, gateway_ref, gateway_payload, paid_at,
+                      status_reason, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5,
+        $6, $7, $8, $9,
+        $10, $10)
+RETURNING id
+`
+
+type CreatePaymentParams struct {
+	InvoiceID      int64
+	Amount         string
+	PaymentMode    PaymentMode
+	PaymentStatus  PaymentStatus
+	Gateway        sql.NullString
+	GatewayRef     sql.NullString
+	GatewayPayload sql.NullString
+	PaidAt         sql.NullTime
+	StatusReason   sql.NullString
+	Now            time.Time
+}
+
+// ---------- payments ----------
+func (q *Queries) CreatePayment(ctx context.Context, arg CreatePaymentParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, createPayment,
+		arg.InvoiceID,
+		arg.Amount,
+		arg.PaymentMode,
+		arg.PaymentStatus,
+		arg.Gateway,
+		arg.GatewayRef,
+		arg.GatewayPayload,
+		arg.PaidAt,
+		arg.StatusReason,
+		arg.Now,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const createPlan = `-- name: CreatePlan :one
+INSERT INTO subscription_plans (code, name, description, price, validity_months, max_doctors, max_users, features,
+                                is_active, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5,
+        $6, $7, $8, $9,
+        $10, $10)
+RETURNING id, code, name, description, price, validity_months, max_doctors, max_users, features, is_active, created_at, updated_at, deleted_at
+`
+
+type CreatePlanParams struct {
+	Code           string
+	Name           string
+	Description    sql.NullString
+	Price          string
+	ValidityMonths int16
+	MaxDoctors     sql.NullInt32
+	MaxUsers       sql.NullInt32
+	Features       string
+	IsActive       bool
+	Now            time.Time
+}
+
+func (q *Queries) CreatePlan(ctx context.Context, arg CreatePlanParams) (SubscriptionPlan, error) {
+	row := q.db.QueryRowContext(ctx, createPlan,
+		arg.Code,
+		arg.Name,
+		arg.Description,
+		arg.Price,
+		arg.ValidityMonths,
+		arg.MaxDoctors,
+		arg.MaxUsers,
+		arg.Features,
+		arg.IsActive,
+		arg.Now,
+	)
+	var i SubscriptionPlan
+	err := row.Scan(
+		&i.ID,
+		&i.Code,
+		&i.Name,
+		&i.Description,
+		&i.Price,
+		&i.ValidityMonths,
+		&i.MaxDoctors,
+		&i.MaxUsers,
+		&i.Features,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
 const createSubscription = `-- name: CreateSubscription :one
 INSERT INTO clinic_subscriptions (clinic_id, subscription_plan_id, status, price, max_doctors, max_users,
                                   valid_from, valid_till, auto_renew, created_at, updated_at)
@@ -65,6 +370,183 @@ func (q *Queries) CreateSubscription(ctx context.Context, arg CreateSubscription
 	return i, err
 }
 
+const expireSubscription = `-- name: ExpireSubscription :execrows
+UPDATE clinic_subscriptions SET status = 'expired', updated_at = $1
+WHERE id = $2 AND status IN ('trial', 'active') AND valid_till < $3
+`
+
+type ExpireSubscriptionParams struct {
+	Now   time.Time
+	ID    int64
+	Today time.Time
+}
+
+func (q *Queries) ExpireSubscription(ctx context.Context, arg ExpireSubscriptionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, expireSubscription, arg.Now, arg.ID, arg.Today)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const getInvoice = `-- name: GetInvoice :one
+SELECT i.id, i.invoice_number, i.clinic_id, i.clinic_subscription_id, i.billing_name, i.billing_gstin, i.subtotal, i.tax_amount, i.total_amount, i.amount_paid, i.currency, i.status, i.issued_at, i.due_date, i.paid_at, i.created_at, i.updated_at, i.note, c.name AS clinic_name, cs.valid_from, cs.valid_till, cs.max_doctors, cs.max_users, p.name AS plan_name
+FROM invoices i
+JOIN clinics c               ON c.id = i.clinic_id
+JOIN clinic_subscriptions cs ON cs.id = i.clinic_subscription_id
+JOIN subscription_plans p    ON p.id = cs.subscription_plan_id
+WHERE i.id = $1
+`
+
+type GetInvoiceRow struct {
+	ID                   int64
+	InvoiceNumber        string
+	ClinicID             int64
+	ClinicSubscriptionID int64
+	BillingName          string
+	BillingGstin         sql.NullString
+	Subtotal             string
+	TaxAmount            string
+	TotalAmount          string
+	AmountPaid           string
+	Currency             string
+	Status               InvoiceStatus
+	IssuedAt             sql.NullTime
+	DueDate              sql.NullTime
+	PaidAt               sql.NullTime
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	Note                 sql.NullString
+	ClinicName           string
+	ValidFrom            time.Time
+	ValidTill            time.Time
+	MaxDoctors           sql.NullInt32
+	MaxUsers             sql.NullInt32
+	PlanName             string
+}
+
+func (q *Queries) GetInvoice(ctx context.Context, id int64) (GetInvoiceRow, error) {
+	row := q.db.QueryRowContext(ctx, getInvoice, id)
+	var i GetInvoiceRow
+	err := row.Scan(
+		&i.ID,
+		&i.InvoiceNumber,
+		&i.ClinicID,
+		&i.ClinicSubscriptionID,
+		&i.BillingName,
+		&i.BillingGstin,
+		&i.Subtotal,
+		&i.TaxAmount,
+		&i.TotalAmount,
+		&i.AmountPaid,
+		&i.Currency,
+		&i.Status,
+		&i.IssuedAt,
+		&i.DueDate,
+		&i.PaidAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Note,
+		&i.ClinicName,
+		&i.ValidFrom,
+		&i.ValidTill,
+		&i.MaxDoctors,
+		&i.MaxUsers,
+		&i.PlanName,
+	)
+	return i, err
+}
+
+const getInvoiceIDByNumber = `-- name: GetInvoiceIDByNumber :one
+SELECT id FROM invoices WHERE invoice_number = $1
+`
+
+func (q *Queries) GetInvoiceIDByNumber(ctx context.Context, invoiceNumber string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, getInvoiceIDByNumber, invoiceNumber)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const getPayment = `-- name: GetPayment :one
+SELECT pay.id, pay.invoice_id, pay.amount, pay.payment_mode, pay.payment_status, pay.gateway, pay.gateway_ref, pay.gateway_payload, pay.paid_at, pay.created_at, pay.updated_at, pay.status_reason, i.invoice_number, i.clinic_id, c.name AS clinic_name
+FROM payments pay
+JOIN invoices i ON i.id = pay.invoice_id
+JOIN clinics c  ON c.id = i.clinic_id
+WHERE pay.id = $1
+`
+
+type GetPaymentRow struct {
+	ID             int64
+	InvoiceID      int64
+	Amount         string
+	PaymentMode    PaymentMode
+	PaymentStatus  PaymentStatus
+	Gateway        sql.NullString
+	GatewayRef     sql.NullString
+	GatewayPayload sql.NullString
+	PaidAt         sql.NullTime
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	StatusReason   sql.NullString
+	InvoiceNumber  string
+	ClinicID       int64
+	ClinicName     string
+}
+
+func (q *Queries) GetPayment(ctx context.Context, id int64) (GetPaymentRow, error) {
+	row := q.db.QueryRowContext(ctx, getPayment, id)
+	var i GetPaymentRow
+	err := row.Scan(
+		&i.ID,
+		&i.InvoiceID,
+		&i.Amount,
+		&i.PaymentMode,
+		&i.PaymentStatus,
+		&i.Gateway,
+		&i.GatewayRef,
+		&i.GatewayPayload,
+		&i.PaidAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.StatusReason,
+		&i.InvoiceNumber,
+		&i.ClinicID,
+		&i.ClinicName,
+	)
+	return i, err
+}
+
+const getPaymentByRef = `-- name: GetPaymentByRef :one
+SELECT id, invoice_id, amount, payment_mode, payment_status, gateway, gateway_ref, gateway_payload, paid_at, created_at, updated_at, status_reason FROM payments
+WHERE gateway = $1 AND gateway_ref = $2
+`
+
+type GetPaymentByRefParams struct {
+	Gateway    sql.NullString
+	GatewayRef sql.NullString
+}
+
+func (q *Queries) GetPaymentByRef(ctx context.Context, arg GetPaymentByRefParams) (Payment, error) {
+	row := q.db.QueryRowContext(ctx, getPaymentByRef, arg.Gateway, arg.GatewayRef)
+	var i Payment
+	err := row.Scan(
+		&i.ID,
+		&i.InvoiceID,
+		&i.Amount,
+		&i.PaymentMode,
+		&i.PaymentStatus,
+		&i.Gateway,
+		&i.GatewayRef,
+		&i.GatewayPayload,
+		&i.PaidAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.StatusReason,
+	)
+	return i, err
+}
+
 const getPlan = `-- name: GetPlan :one
 SELECT id, code, name, description, price, validity_months, max_doctors, max_users, features, is_active, created_at, updated_at, deleted_at FROM subscription_plans
 WHERE id = $1 AND deleted_at IS NULL
@@ -115,6 +597,848 @@ func (q *Queries) GetPlanByCode(ctx context.Context, code string) (SubscriptionP
 		&i.DeletedAt,
 	)
 	return i, err
+}
+
+const getSubscription = `-- name: GetSubscription :one
+
+SELECT cs.id, cs.clinic_id, cs.subscription_plan_id, cs.status, cs.price, cs.max_doctors, cs.max_users, cs.valid_from, cs.valid_till, cs.auto_renew, cs.cancelled_at, cs.created_at, cs.updated_at, c.name AS clinic_name, c.current_subscription_id, p.code AS plan_code, p.name AS plan_name
+FROM clinic_subscriptions cs
+JOIN clinics c            ON c.id = cs.clinic_id
+JOIN subscription_plans p ON p.id = cs.subscription_plan_id
+WHERE cs.id = $1
+`
+
+type GetSubscriptionRow struct {
+	ID                    int64
+	ClinicID              int64
+	SubscriptionPlanID    int64
+	Status                SubscriptionStatus
+	Price                 string
+	MaxDoctors            sql.NullInt32
+	MaxUsers              sql.NullInt32
+	ValidFrom             time.Time
+	ValidTill             time.Time
+	AutoRenew             bool
+	CancelledAt           sql.NullTime
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+	ClinicName            string
+	CurrentSubscriptionID sql.NullInt64
+	PlanCode              string
+	PlanName              string
+}
+
+// ---------- subscriptions ----------
+func (q *Queries) GetSubscription(ctx context.Context, id int64) (GetSubscriptionRow, error) {
+	row := q.db.QueryRowContext(ctx, getSubscription, id)
+	var i GetSubscriptionRow
+	err := row.Scan(
+		&i.ID,
+		&i.ClinicID,
+		&i.SubscriptionPlanID,
+		&i.Status,
+		&i.Price,
+		&i.MaxDoctors,
+		&i.MaxUsers,
+		&i.ValidFrom,
+		&i.ValidTill,
+		&i.AutoRenew,
+		&i.CancelledAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ClinicName,
+		&i.CurrentSubscriptionID,
+		&i.PlanCode,
+		&i.PlanName,
+	)
+	return i, err
+}
+
+const hasValidSubscription = `-- name: HasValidSubscription :one
+SELECT EXISTS (
+    SELECT 1 FROM clinic_subscriptions
+    WHERE clinic_id = $1 AND status IN ('trial', 'active')
+      AND valid_from <= $2 AND valid_till >= $2
+)
+`
+
+type HasValidSubscriptionParams struct {
+	ClinicID int64
+	Today    time.Time
+}
+
+// Per-request plan gate. Reads the rows, not clinics.current_subscription_id, so a renewal
+// starting today counts before the nightly job has moved the pointer.
+func (q *Queries) HasValidSubscription(ctx context.Context, arg HasValidSubscriptionParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasValidSubscription, arg.ClinicID, arg.Today)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const listClinicSubscriptions = `-- name: ListClinicSubscriptions :many
+SELECT id, clinic_id, subscription_plan_id, status, price, max_doctors, max_users, valid_from, valid_till, auto_renew, cancelled_at, created_at, updated_at FROM clinic_subscriptions
+WHERE clinic_id = $1
+ORDER BY valid_from DESC, id DESC
+`
+
+// All rows of one clinic, latest start first: overlap checks and picking the current one.
+func (q *Queries) ListClinicSubscriptions(ctx context.Context, clinicID int64) ([]ClinicSubscription, error) {
+	rows, err := q.db.QueryContext(ctx, listClinicSubscriptions, clinicID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClinicSubscription{}
+	for rows.Next() {
+		var i ClinicSubscription
+		if err := rows.Scan(
+			&i.ID,
+			&i.ClinicID,
+			&i.SubscriptionPlanID,
+			&i.Status,
+			&i.Price,
+			&i.MaxDoctors,
+			&i.MaxUsers,
+			&i.ValidFrom,
+			&i.ValidTill,
+			&i.AutoRenew,
+			&i.CancelledAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listClinicsWithUpcoming = `-- name: ListClinicsWithUpcoming :many
+SELECT DISTINCT cs.clinic_id
+FROM clinic_subscriptions cs
+JOIN clinics c ON c.id = cs.clinic_id AND c.deleted_at IS NULL
+WHERE cs.status IN ('trial', 'active') AND cs.valid_from <= $1
+  AND (c.current_subscription_id IS NULL OR c.current_subscription_id <> cs.id)
+`
+
+// Clinics whose current subscription is not the one running today.
+func (q *Queries) ListClinicsWithUpcoming(ctx context.Context, today time.Time) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, listClinicsWithUpcoming, today)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var clinic_id int64
+		if err := rows.Scan(&clinic_id); err != nil {
+			return nil, err
+		}
+		items = append(items, clinic_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEndedSubscriptions = `-- name: ListEndedSubscriptions :many
+SELECT cs.id, cs.clinic_id, cs.valid_till, c.timezone
+FROM clinic_subscriptions cs
+JOIN clinics c ON c.id = cs.clinic_id
+WHERE cs.status IN ('trial', 'active') AND cs.valid_till <= $1
+ORDER BY cs.id
+`
+
+type ListEndedSubscriptionsRow struct {
+	ID        int64
+	ClinicID  int64
+	ValidTill time.Time
+	Timezone  string
+}
+
+// Candidates for the expiry job; the caller compares with "today" in the clinic's timezone.
+func (q *Queries) ListEndedSubscriptions(ctx context.Context, onOrBefore time.Time) ([]ListEndedSubscriptionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listEndedSubscriptions, onOrBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEndedSubscriptionsRow{}
+	for rows.Next() {
+		var i ListEndedSubscriptionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ClinicID,
+			&i.ValidTill,
+			&i.Timezone,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listInvoicePayments = `-- name: ListInvoicePayments :many
+SELECT pay.id, pay.invoice_id, pay.amount, pay.payment_mode, pay.payment_status, pay.gateway, pay.gateway_ref, pay.gateway_payload, pay.paid_at, pay.created_at, pay.updated_at, pay.status_reason, i.invoice_number, i.clinic_id, c.name AS clinic_name
+FROM payments pay
+JOIN invoices i ON i.id = pay.invoice_id
+JOIN clinics c  ON c.id = i.clinic_id
+WHERE pay.invoice_id = $1
+ORDER BY pay.id DESC
+`
+
+type ListInvoicePaymentsRow struct {
+	ID             int64
+	InvoiceID      int64
+	Amount         string
+	PaymentMode    PaymentMode
+	PaymentStatus  PaymentStatus
+	Gateway        sql.NullString
+	GatewayRef     sql.NullString
+	GatewayPayload sql.NullString
+	PaidAt         sql.NullTime
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	StatusReason   sql.NullString
+	InvoiceNumber  string
+	ClinicID       int64
+	ClinicName     string
+}
+
+func (q *Queries) ListInvoicePayments(ctx context.Context, invoiceID int64) ([]ListInvoicePaymentsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listInvoicePayments, invoiceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListInvoicePaymentsRow{}
+	for rows.Next() {
+		var i ListInvoicePaymentsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.InvoiceID,
+			&i.Amount,
+			&i.PaymentMode,
+			&i.PaymentStatus,
+			&i.Gateway,
+			&i.GatewayRef,
+			&i.GatewayPayload,
+			&i.PaidAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.StatusReason,
+			&i.InvoiceNumber,
+			&i.ClinicID,
+			&i.ClinicName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listInvoices = `-- name: ListInvoices :many
+SELECT i.id, i.invoice_number, i.clinic_id, i.clinic_subscription_id, i.billing_name, i.billing_gstin, i.subtotal, i.tax_amount, i.total_amount, i.amount_paid, i.currency, i.status, i.issued_at, i.due_date, i.paid_at, i.created_at, i.updated_at, i.note, c.name AS clinic_name, cs.valid_from, cs.valid_till, cs.max_doctors, cs.max_users, p.name AS plan_name
+FROM invoices i
+JOIN clinics c               ON c.id = i.clinic_id
+JOIN clinic_subscriptions cs ON cs.id = i.clinic_subscription_id
+JOIN subscription_plans p    ON p.id = cs.subscription_plan_id
+WHERE (CAST($1 AS BIGINT) IS NULL OR i.clinic_id = $1)
+  AND (CAST($2 AS BIGINT) IS NULL OR i.clinic_subscription_id = $2)
+  AND (CAST($3 AS TEXT) IS NULL OR CAST(i.status AS TEXT) = $3)
+  AND (CAST($4 AS BOOLEAN) = FALSE OR i.status <> 'draft')
+  AND (CAST($5 AS TIMESTAMPTZ) IS NULL OR i.issued_at >= $5)
+  AND (CAST($6 AS TIMESTAMPTZ) IS NULL OR i.issued_at < $6)
+  AND (CAST($7 AS DATE) IS NULL
+       OR (i.status IN ('issued', 'partially_paid') AND i.due_date < $7))
+ORDER BY i.id DESC
+LIMIT $9 OFFSET $8
+`
+
+type ListInvoicesParams struct {
+	ClinicID       sql.NullInt64
+	SubscriptionID sql.NullInt64
+	Status         sql.NullString
+	HideDrafts     bool
+	FromTime       sql.NullTime
+	ToTime         sql.NullTime
+	OverdueOn      sql.NullTime
+	Offset         int32
+	Limit          int32
+}
+
+type ListInvoicesRow struct {
+	ID                   int64
+	InvoiceNumber        string
+	ClinicID             int64
+	ClinicSubscriptionID int64
+	BillingName          string
+	BillingGstin         sql.NullString
+	Subtotal             string
+	TaxAmount            string
+	TotalAmount          string
+	AmountPaid           string
+	Currency             string
+	Status               InvoiceStatus
+	IssuedAt             sql.NullTime
+	DueDate              sql.NullTime
+	PaidAt               sql.NullTime
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	Note                 sql.NullString
+	ClinicName           string
+	ValidFrom            time.Time
+	ValidTill            time.Time
+	MaxDoctors           sql.NullInt32
+	MaxUsers             sql.NullInt32
+	PlanName             string
+}
+
+func (q *Queries) ListInvoices(ctx context.Context, arg ListInvoicesParams) ([]ListInvoicesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listInvoices,
+		arg.ClinicID,
+		arg.SubscriptionID,
+		arg.Status,
+		arg.HideDrafts,
+		arg.FromTime,
+		arg.ToTime,
+		arg.OverdueOn,
+		arg.Offset,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListInvoicesRow{}
+	for rows.Next() {
+		var i ListInvoicesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.InvoiceNumber,
+			&i.ClinicID,
+			&i.ClinicSubscriptionID,
+			&i.BillingName,
+			&i.BillingGstin,
+			&i.Subtotal,
+			&i.TaxAmount,
+			&i.TotalAmount,
+			&i.AmountPaid,
+			&i.Currency,
+			&i.Status,
+			&i.IssuedAt,
+			&i.DueDate,
+			&i.PaidAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Note,
+			&i.ClinicName,
+			&i.ValidFrom,
+			&i.ValidTill,
+			&i.MaxDoctors,
+			&i.MaxUsers,
+			&i.PlanName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPayments = `-- name: ListPayments :many
+SELECT pay.id, pay.invoice_id, pay.amount, pay.payment_mode, pay.payment_status, pay.gateway, pay.gateway_ref, pay.gateway_payload, pay.paid_at, pay.created_at, pay.updated_at, pay.status_reason, i.invoice_number, i.clinic_id, c.name AS clinic_name
+FROM payments pay
+JOIN invoices i ON i.id = pay.invoice_id
+JOIN clinics c  ON c.id = i.clinic_id
+WHERE (CAST($1 AS BIGINT) IS NULL OR pay.invoice_id = $1)
+  AND (CAST($2 AS BIGINT) IS NULL OR i.clinic_id = $2)
+  AND (CAST($3 AS TEXT) IS NULL OR CAST(pay.payment_status AS TEXT) = $3)
+  AND (CAST($4 AS TEXT) IS NULL OR CAST(pay.payment_mode AS TEXT) = $4)
+  AND (CAST($5 AS TIMESTAMPTZ) IS NULL OR COALESCE(pay.paid_at, pay.created_at) >= $5)
+  AND (CAST($6 AS TIMESTAMPTZ) IS NULL OR COALESCE(pay.paid_at, pay.created_at) < $6)
+ORDER BY COALESCE(pay.paid_at, pay.created_at) DESC, pay.id DESC
+LIMIT $8 OFFSET $7
+`
+
+type ListPaymentsParams struct {
+	InvoiceID     sql.NullInt64
+	ClinicID      sql.NullInt64
+	PaymentStatus sql.NullString
+	PaymentMode   sql.NullString
+	FromTime      sql.NullTime
+	ToTime        sql.NullTime
+	Offset        int32
+	Limit         int32
+}
+
+type ListPaymentsRow struct {
+	ID             int64
+	InvoiceID      int64
+	Amount         string
+	PaymentMode    PaymentMode
+	PaymentStatus  PaymentStatus
+	Gateway        sql.NullString
+	GatewayRef     sql.NullString
+	GatewayPayload sql.NullString
+	PaidAt         sql.NullTime
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	StatusReason   sql.NullString
+	InvoiceNumber  string
+	ClinicID       int64
+	ClinicName     string
+}
+
+func (q *Queries) ListPayments(ctx context.Context, arg ListPaymentsParams) ([]ListPaymentsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPayments,
+		arg.InvoiceID,
+		arg.ClinicID,
+		arg.PaymentStatus,
+		arg.PaymentMode,
+		arg.FromTime,
+		arg.ToTime,
+		arg.Offset,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPaymentsRow{}
+	for rows.Next() {
+		var i ListPaymentsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.InvoiceID,
+			&i.Amount,
+			&i.PaymentMode,
+			&i.PaymentStatus,
+			&i.Gateway,
+			&i.GatewayRef,
+			&i.GatewayPayload,
+			&i.PaidAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.StatusReason,
+			&i.InvoiceNumber,
+			&i.ClinicID,
+			&i.ClinicName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPlans = `-- name: ListPlans :many
+
+SELECT p.id, p.code, p.name, p.description, p.price, p.validity_months, p.max_doctors, p.max_users, p.features, p.is_active, p.created_at, p.updated_at, p.deleted_at,
+       (SELECT COUNT(DISTINCT cs.clinic_id) FROM clinic_subscriptions cs
+        WHERE cs.subscription_plan_id = p.id AND cs.status IN ('trial', 'active')) AS clinics_count
+FROM subscription_plans p
+WHERE p.deleted_at IS NULL
+  AND (CAST($1 AS BOOLEAN) IS NULL OR p.is_active = $1)
+  AND (CAST($2 AS TEXT) IS NULL
+       OR LOWER(p.name) LIKE '%' || LOWER($2) || '%'
+       OR LOWER(p.code) LIKE '%' || LOWER($2) || '%')
+ORDER BY p.id
+LIMIT $4 OFFSET $3
+`
+
+type ListPlansParams struct {
+	IsActive sql.NullBool
+	Search   sql.NullString
+	Offset   int32
+	Limit    int32
+}
+
+type ListPlansRow struct {
+	ID             int64
+	Code           string
+	Name           string
+	Description    sql.NullString
+	Price          string
+	ValidityMonths int16
+	MaxDoctors     sql.NullInt32
+	MaxUsers       sql.NullInt32
+	Features       string
+	IsActive       bool
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	DeletedAt      sql.NullTime
+	ClinicsCount   int64
+}
+
+// ---------- plans ----------
+func (q *Queries) ListPlans(ctx context.Context, arg ListPlansParams) ([]ListPlansRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPlans,
+		arg.IsActive,
+		arg.Search,
+		arg.Offset,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPlansRow{}
+	for rows.Next() {
+		var i ListPlansRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Code,
+			&i.Name,
+			&i.Description,
+			&i.Price,
+			&i.ValidityMonths,
+			&i.MaxDoctors,
+			&i.MaxUsers,
+			&i.Features,
+			&i.IsActive,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+			&i.ClinicsCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSubscriptions = `-- name: ListSubscriptions :many
+SELECT cs.id, cs.clinic_id, cs.subscription_plan_id, cs.status, cs.price, cs.max_doctors, cs.max_users, cs.valid_from, cs.valid_till, cs.auto_renew, cs.cancelled_at, cs.created_at, cs.updated_at, c.name AS clinic_name, c.current_subscription_id, p.code AS plan_code, p.name AS plan_name
+FROM clinic_subscriptions cs
+JOIN clinics c            ON c.id = cs.clinic_id
+JOIN subscription_plans p ON p.id = cs.subscription_plan_id
+WHERE c.deleted_at IS NULL
+  AND (CAST($1 AS BIGINT) IS NULL OR cs.clinic_id = $1)
+  AND (CAST($2 AS BIGINT) IS NULL OR cs.subscription_plan_id = $2)
+  AND (CAST($3 AS TEXT) IS NULL OR CAST(cs.status AS TEXT) = $3)
+  AND (CAST($4 AS DATE) IS NULL
+       OR (cs.status IN ('trial', 'active') AND cs.valid_till >= $5 AND cs.valid_till <= $4))
+ORDER BY
+  CASE WHEN CAST($6 AS TEXT) = 'valid_till' THEN cs.valid_till END ASC,
+  CASE WHEN CAST($6 AS TEXT) = '-valid_till' THEN cs.valid_till END DESC,
+  CASE WHEN CAST($6 AS TEXT) = 'created_at' THEN cs.created_at END ASC,
+  cs.created_at DESC, cs.id DESC
+LIMIT $8 OFFSET $7
+`
+
+type ListSubscriptionsParams struct {
+	ClinicID     sql.NullInt64
+	PlanID       sql.NullInt64
+	Status       sql.NullString
+	ExpiringTill sql.NullTime
+	Today        time.Time
+	Sort         string
+	Offset       int32
+	Limit        int32
+}
+
+type ListSubscriptionsRow struct {
+	ID                    int64
+	ClinicID              int64
+	SubscriptionPlanID    int64
+	Status                SubscriptionStatus
+	Price                 string
+	MaxDoctors            sql.NullInt32
+	MaxUsers              sql.NullInt32
+	ValidFrom             time.Time
+	ValidTill             time.Time
+	AutoRenew             bool
+	CancelledAt           sql.NullTime
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+	ClinicName            string
+	CurrentSubscriptionID sql.NullInt64
+	PlanCode              string
+	PlanName              string
+}
+
+// sort: valid_till | -valid_till | created_at | -created_at (default newest first).
+func (q *Queries) ListSubscriptions(ctx context.Context, arg ListSubscriptionsParams) ([]ListSubscriptionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSubscriptions,
+		arg.ClinicID,
+		arg.PlanID,
+		arg.Status,
+		arg.ExpiringTill,
+		arg.Today,
+		arg.Sort,
+		arg.Offset,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSubscriptionsRow{}
+	for rows.Next() {
+		var i ListSubscriptionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ClinicID,
+			&i.SubscriptionPlanID,
+			&i.Status,
+			&i.Price,
+			&i.MaxDoctors,
+			&i.MaxUsers,
+			&i.ValidFrom,
+			&i.ValidTill,
+			&i.AutoRenew,
+			&i.CancelledAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ClinicName,
+			&i.CurrentSubscriptionID,
+			&i.PlanCode,
+			&i.PlanName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockInvoice = `-- name: LockInvoice :execrows
+UPDATE invoices SET updated_at = updated_at
+WHERE id = $1
+`
+
+// Row lock until commit; taken before reading an invoice that is about to change.
+func (q *Queries) LockInvoice(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, lockInvoice, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setInvoiceNumber = `-- name: SetInvoiceNumber :exec
+UPDATE invoices SET invoice_number = $1
+WHERE id = $2
+`
+
+type SetInvoiceNumberParams struct {
+	InvoiceNumber string
+	ID            int64
+}
+
+func (q *Queries) SetInvoiceNumber(ctx context.Context, arg SetInvoiceNumberParams) error {
+	_, err := q.db.ExecContext(ctx, setInvoiceNumber, arg.InvoiceNumber, arg.ID)
+	return err
+}
+
+const softDeletePlan = `-- name: SoftDeletePlan :exec
+UPDATE subscription_plans SET deleted_at = $1, updated_at = $1
+WHERE id = $2 AND deleted_at IS NULL
+`
+
+type SoftDeletePlanParams struct {
+	Now sql.NullTime
+	ID  int64
+}
+
+func (q *Queries) SoftDeletePlan(ctx context.Context, arg SoftDeletePlanParams) error {
+	_, err := q.db.ExecContext(ctx, softDeletePlan, arg.Now, arg.ID)
+	return err
+}
+
+const updateDraftInvoice = `-- name: UpdateDraftInvoice :exec
+UPDATE invoices
+SET subtotal = $1, tax_amount = $2, total_amount = $3,
+    due_date = $4, note = $5, updated_at = $6
+WHERE id = $7 AND status = 'draft'
+`
+
+type UpdateDraftInvoiceParams struct {
+	Subtotal    string
+	TaxAmount   string
+	TotalAmount string
+	DueDate     sql.NullTime
+	Note        sql.NullString
+	Now         time.Time
+	ID          int64
+}
+
+func (q *Queries) UpdateDraftInvoice(ctx context.Context, arg UpdateDraftInvoiceParams) error {
+	_, err := q.db.ExecContext(ctx, updateDraftInvoice,
+		arg.Subtotal,
+		arg.TaxAmount,
+		arg.TotalAmount,
+		arg.DueDate,
+		arg.Note,
+		arg.Now,
+		arg.ID,
+	)
+	return err
+}
+
+const updateInvoiceState = `-- name: UpdateInvoiceState :exec
+UPDATE invoices
+SET status = $1, amount_paid = $2, issued_at = $3,
+    paid_at = $4, updated_at = $5
+WHERE id = $6
+`
+
+type UpdateInvoiceStateParams struct {
+	Status     InvoiceStatus
+	AmountPaid string
+	IssuedAt   sql.NullTime
+	PaidAt     sql.NullTime
+	Now        time.Time
+	ID         int64
+}
+
+func (q *Queries) UpdateInvoiceState(ctx context.Context, arg UpdateInvoiceStateParams) error {
+	_, err := q.db.ExecContext(ctx, updateInvoiceState,
+		arg.Status,
+		arg.AmountPaid,
+		arg.IssuedAt,
+		arg.PaidAt,
+		arg.Now,
+		arg.ID,
+	)
+	return err
+}
+
+const updatePaymentStatus = `-- name: UpdatePaymentStatus :exec
+UPDATE payments
+SET payment_status = $1, status_reason = $2, paid_at = $3,
+    updated_at = $4
+WHERE id = $5
+`
+
+type UpdatePaymentStatusParams struct {
+	PaymentStatus PaymentStatus
+	StatusReason  sql.NullString
+	PaidAt        sql.NullTime
+	Now           time.Time
+	ID            int64
+}
+
+func (q *Queries) UpdatePaymentStatus(ctx context.Context, arg UpdatePaymentStatusParams) error {
+	_, err := q.db.ExecContext(ctx, updatePaymentStatus,
+		arg.PaymentStatus,
+		arg.StatusReason,
+		arg.PaidAt,
+		arg.Now,
+		arg.ID,
+	)
+	return err
+}
+
+const updatePlan = `-- name: UpdatePlan :exec
+UPDATE subscription_plans
+SET name = $1, description = $2, price = $3,
+    validity_months = $4, max_doctors = $5, max_users = $6,
+    features = $7, is_active = $8, updated_at = $9
+WHERE id = $10 AND deleted_at IS NULL
+`
+
+type UpdatePlanParams struct {
+	Name           string
+	Description    sql.NullString
+	Price          string
+	ValidityMonths int16
+	MaxDoctors     sql.NullInt32
+	MaxUsers       sql.NullInt32
+	Features       string
+	IsActive       bool
+	Now            time.Time
+	ID             int64
+}
+
+func (q *Queries) UpdatePlan(ctx context.Context, arg UpdatePlanParams) error {
+	_, err := q.db.ExecContext(ctx, updatePlan,
+		arg.Name,
+		arg.Description,
+		arg.Price,
+		arg.ValidityMonths,
+		arg.MaxDoctors,
+		arg.MaxUsers,
+		arg.Features,
+		arg.IsActive,
+		arg.Now,
+		arg.ID,
+	)
+	return err
+}
+
+const updateSubscriptionTerms = `-- name: UpdateSubscriptionTerms :exec
+UPDATE clinic_subscriptions
+SET auto_renew = $1, valid_till = $2, updated_at = $3
+WHERE id = $4
+`
+
+type UpdateSubscriptionTermsParams struct {
+	AutoRenew bool
+	ValidTill time.Time
+	Now       time.Time
+	ID        int64
+}
+
+func (q *Queries) UpdateSubscriptionTerms(ctx context.Context, arg UpdateSubscriptionTermsParams) error {
+	_, err := q.db.ExecContext(ctx, updateSubscriptionTerms,
+		arg.AutoRenew,
+		arg.ValidTill,
+		arg.Now,
+		arg.ID,
+	)
+	return err
 }
 
 const upsertPlan = `-- name: UpsertPlan :one

@@ -182,6 +182,11 @@ func (s *Service) ForgotPassword(ctx context.Context, email string) error {
 	if err != nil {
 		return err
 	}
+	return s.SendResetLink(ctx, u)
+}
+
+// SendResetLink makes older links of the user useless and emails a new one.
+func (s *Service) SendResetLink(ctx context.Context, u publicdb.User) error {
 	token, hash, err := coreauth.NewOpaqueToken()
 	if err != nil {
 		return err

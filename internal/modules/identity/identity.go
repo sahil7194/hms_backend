@@ -146,3 +146,26 @@ func (l *Loader) Me(ctx context.Context, u publicdb.User, perms []string) (Me, e
 	}
 	return me, nil
 }
+
+// Users builds the §A2.2 object for each row.
+func (l *Loader) Users(ctx context.Context, rows []publicdb.User) ([]User, error) {
+	out := make([]User, len(rows))
+	for i, u := range rows {
+		var err error
+		if out[i], err = l.User(ctx, u); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// Lock serialises changes to the users and roles of one clinic (or of the platform when
+// clinicID is nil) until the transaction ends. Take it before reading what you check.
+func Lock(ctx context.Context, q *publicdb.Queries, clinicID *int64) error {
+	if clinicID == nil {
+		_, err := q.LockPlatformAdminRole(ctx)
+		return err
+	}
+	_, err := q.LockClinic(ctx, *clinicID)
+	return err
+}

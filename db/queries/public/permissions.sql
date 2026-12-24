@@ -12,3 +12,19 @@ SET module = excluded.module,
 SELECT * FROM permissions
 WHERE (CAST(sqlc.narg('scope') AS TEXT) IS NULL OR CAST(scope AS TEXT) = sqlc.narg('scope'))
 ORDER BY module, code;
+
+-- name: ListRolePermissions :many
+SELECT p.id, p.code, p.module, rp.created_at AS granted_at
+FROM role_permissions rp
+JOIN permissions p ON p.id = rp.permission_id
+WHERE rp.role_id = sqlc.arg('role_id')
+ORDER BY p.module, p.code;
+
+-- name: GrantPermissionByID :exec
+INSERT INTO role_permissions (role_id, permission_id, created_at)
+VALUES (sqlc.arg('role_id'), sqlc.arg('permission_id'), sqlc.arg('now'))
+ON CONFLICT (role_id, permission_id) DO NOTHING;
+
+-- name: RevokePermission :exec
+DELETE FROM role_permissions
+WHERE role_id = sqlc.arg('role_id') AND permission_id = sqlc.arg('permission_id');

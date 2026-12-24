@@ -22,10 +22,14 @@ import (
 
 	"hms_backend/internal/config"
 	"hms_backend/internal/core/auth"
+	"hms_backend/internal/core/format"
 	"hms_backend/internal/core/tenant"
 	"hms_backend/internal/database"
 	"hms_backend/internal/store/publicdb"
 )
+
+// WebhookSecret signs payment webhooks of the "testpay" gateway in tests.
+const WebhookSecret = "test-webhook-secret-0123456789"
 
 const jwtSecret = "test-secret-0123456789abcdef0123456789"
 
@@ -62,6 +66,8 @@ func Config(t testing.TB) config.Config {
 		App:  config.App{Name: "HMS", Env: "test", Port: "0", FrontendURL: "http://localhost:4200"},
 		DB:   DBConfig(t),
 		Auth: config.Auth{JWTSecret: jwtSecret, AccessTokenTTL: 15 * time.Minute, RefreshTokenTTL: 24 * time.Hour, PasswordResetTTL: time.Hour},
+
+		PaymentWebhookSecrets: map[string]string{"testpay": WebhookSecret},
 	}
 }
 
@@ -134,10 +140,37 @@ func CreateClinic(t testing.TB, c config.DB, db *database.DB, status publicdb.Cl
 	if err != nil {
 		t.Fatalf("create clinic: %v", err)
 	}
+	subscribe(t, db, clinic)
 	if err := tenant.Provision(ctx, c, db, clinic.SchemaName); err != nil {
 		t.Fatalf("provision %s: %v", clinic.SchemaName, err)
 	}
 	return clinic
+}
+
+// subscribe puts the clinic on an unlimited plan that is valid today.
+func subscribe(t testing.TB, db *database.DB, c publicdb.Clinic) {
+	t.Helper()
+	ctx, q, now := context.Background(), publicdb.New(db.DB), time.Now().UTC()
+	plan, err := q.UpsertPlan(ctx, publicdb.UpsertPlanParams{
+		Code: "test_unlimited", Name: "Test", Price: "1180.00", ValidityMonths: 12, Features: "{}", IsActive: true, Now: now,
+	})
+	if err != nil {
+		t.Fatalf("create plan: %v", err)
+	}
+	today := format.Today(c.Timezone)
+	sub, err := q.CreateSubscription(ctx, publicdb.CreateSubscriptionParams{
+		ClinicID: c.ID, SubscriptionPlanID: plan.ID, Status: publicdb.SubscriptionStatusActive, Price: plan.Price,
+		ValidFrom: today, ValidTill: today.AddDate(1, 0, -1), Now: now,
+	})
+	if err != nil {
+		t.Fatalf("create subscription: %v", err)
+	}
+	err = q.SetClinicCurrentSubscription(ctx, publicdb.SetClinicCurrentSubscriptionParams{
+		ID: c.ID, SubscriptionID: sql.NullInt64{Int64: sub.ID, Valid: true}, Now: now,
+	})
+	if err != nil {
+		t.Fatalf("set current subscription: %v", err)
+	}
 }
 
 var userSeq atomic.Int64

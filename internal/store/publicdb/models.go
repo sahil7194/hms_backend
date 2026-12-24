@@ -892,6 +892,7 @@ type Invoice struct {
 	PaidAt               sql.NullTime
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
+	Note                 sql.NullString
 }
 
 type PasswordReset struct {
@@ -915,6 +916,7 @@ type Payment struct {
 	PaidAt         sql.NullTime
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	StatusReason   sql.NullString
 }
 
 type Permission struct {

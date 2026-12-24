@@ -14,8 +14,11 @@ import (
 	"hms_backend/internal/core/router"
 	"hms_backend/internal/database"
 	"hms_backend/internal/modules/auth"
+	"hms_backend/internal/modules/billing"
 	"hms_backend/internal/modules/clinic/settings"
 	"hms_backend/internal/modules/platform/clinics"
+	"hms_backend/internal/modules/roles"
+	"hms_backend/internal/modules/users"
 	"hms_backend/internal/store/publicdb"
 )
 
@@ -26,15 +29,20 @@ type Deps struct {
 	Public *publicdb.Queries
 	JWT    *coreauth.JWTManager
 	Mailer mail.Sender
+
+	Billing *billing.Service // also runs the expiry job, see cmd/api
 }
 
 func NewDeps(cfg config.Config, db *database.DB) *Deps {
+	public := publicdb.New(db.DB)
 	return &Deps{
 		Cfg:    cfg,
 		DB:     db,
-		Public: publicdb.New(db.DB),
+		Public: public,
 		JWT:    coreauth.NewJWTManager(cfg.Auth.JWTSecret, cfg.App.Name, cfg.Auth.AccessTokenTTL),
 		Mailer: mail.LogSender{},
+
+		Billing: billing.NewService(db, public, cfg.PaymentWebhookSecrets),
 	}
 }
 
@@ -55,16 +63,30 @@ func Handler(d *Deps) http.Handler {
 	clinicSvc := clinics.NewService(d.Cfg.DB, d.DB, d.Public)
 
 	// Part A – auth & access.
-	auth.Register(v1, authed, auth.NewService(d.Cfg, d.DB, d.Public, d.JWT, d.Mailer))
+	authSvc := auth.NewService(d.Cfg, d.DB, d.Public, d.JWT, d.Mailer)
+	userSvc := users.NewService(d.DB, d.Public, authSvc)
+	roleSvc := roles.NewService(d.DB, d.Public)
+	auth.Register(v1, authed, authSvc)
+	roles.RegisterPermissions(authed, roleSvc)
 
 	// Part B – platform.
 	platform := authed.Group("/platform", mw.PlatformOnly)
 	clinics.RegisterPlatform(platform, clinicSvc)
+	users.RegisterPlatform(platform, userSvc)
+	roles.RegisterPlatform(platform, roleSvc)
+	billing.RegisterPlatform(platform, d.Billing)
+	billing.RegisterWebhooks(v1, d.Billing)
 
-	// Part C – clinic (tenant).
+	// Clinic users on their own clinic's public data; works without a valid plan.
 	clinic := authed.Group("", mw.Tenant(d.Public))
-	settings.Register(clinic, d.DB)
 	clinics.RegisterClinic(clinic, clinicSvc)
+	users.RegisterClinic(clinic, userSvc)
+	roles.RegisterClinic(clinic, roleSvc)
+	billing.RegisterClinic(clinic, d.Billing)
+
+	// Part C – clinic (tenant) data; needs a valid plan (402 otherwise).
+	care := clinic.Group("", mw.Subscribed(d.Public))
+	settings.Register(care, d.DB)
 
 	// Unknown /api routes get the JSON envelope, not net/http's text 404.
 	r.Handle("GET /api/", notFound)

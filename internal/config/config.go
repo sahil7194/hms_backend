@@ -20,6 +20,8 @@ type Config struct {
 	App  App
 	DB   DB
 	Auth Auth
+	// Payment gateway name → webhook signing secret. Gateways not listed are refused.
+	PaymentWebhookSecrets map[string]string
 }
 
 type App struct {
@@ -74,6 +76,7 @@ func Load() (Config, error) {
 			PasswordResetTTL: time.Duration(envInt("PASSWORD_RESET_TTL_MINUTES", 30, &errs)) * time.Minute,
 		},
 	}
+	cfg.PaymentWebhookSecrets = envSecrets("PAYMENT_WEBHOOK_SECRETS", &errs)
 	if err := cfg.DB.Validate(); err != nil {
 		errs = append(errs, err)
 	}
@@ -114,6 +117,20 @@ func envInt(key string, fallback int, errs *[]error) int {
 		return fallback
 	}
 	return n
+}
+
+// envSecrets reads "name=secret,name=secret".
+func envSecrets(key string, errs *[]error) map[string]string {
+	out := map[string]string{}
+	for _, item := range splitList(os.Getenv(key)) {
+		name, secret, ok := strings.Cut(item, "=")
+		if !ok || name == "" || name == "manual" || len(secret) < 16 {
+			*errs = append(*errs, fmt.Errorf("%s must be gateway=secret pairs (secret of 16+ characters; the name \"manual\" is reserved)", key))
+			continue
+		}
+		out[name] = secret
+	}
+	return out
 }
 
 func splitList(s string) []string {

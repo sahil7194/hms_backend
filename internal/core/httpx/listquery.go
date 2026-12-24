@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"hms_backend/internal/core/format"
 )
 
 const (
@@ -85,6 +87,43 @@ func (q *ListQuery) Bool(key string) sql.NullBool {
 func (q *ListQuery) ID(key string) sql.NullInt64 {
 	n, ok := q.positiveInt(key)
 	return sql.NullInt64{Int64: int64(n), Valid: ok}
+}
+
+// Int reads an optional positive whole number, e.g. expiring_in_days.
+func (q *ListQuery) Int(key string) (int, bool) { return q.positiveInt(key) }
+
+// Date reads an optional DD-MM-YYYY filter as midnight UTC.
+func (q *ListQuery) Date(key string) sql.NullTime {
+	v := strings.TrimSpace(q.values.Get(key))
+	if v == "" {
+		return sql.NullTime{}
+	}
+	d, err := format.ParseDate(v)
+	if err != nil {
+		q.errs.Add(key, key+" must be in DD-MM-YYYY format")
+		return sql.NullTime{}
+	}
+	return sql.NullTime{Time: d, Valid: true}
+}
+
+// DayRange reads ?from=&to= (both inclusive days in tz) as UTC instants: from <= t < to.
+func (q *ListQuery) DayRange(tz string) (from, to sql.NullTime) {
+	from, to = q.Date("from"), q.Date("to")
+	if from.Valid {
+		from.Time = format.StartOfDay(from.Time, tz)
+	}
+	if to.Valid {
+		to.Time = format.StartOfDay(to.Time.AddDate(0, 0, 1), tz)
+	}
+	return from, to
+}
+
+// Sort is the sort param as the queries take it: "name" or "-name".
+func (q *ListQuery) Sort() string {
+	if q.SortDesc {
+		return "-" + q.SortField
+	}
+	return q.SortField
 }
 
 // Err returns a 422 when any param was invalid.

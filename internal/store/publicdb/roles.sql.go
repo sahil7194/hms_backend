@@ -11,6 +11,42 @@ import (
 	"time"
 )
 
+const countRoleUsers = `-- name: CountRoleUsers :one
+SELECT COUNT(*) FROM user_roles ur
+JOIN users u ON u.id = ur.user_id AND u.deleted_at IS NULL
+WHERE ur.role_id = $1
+`
+
+func (q *Queries) CountRoleUsers(ctx context.Context, roleID int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countRoleUsers, roleID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countRoles = `-- name: CountRoles :one
+SELECT COUNT(*) FROM roles r
+WHERE r.deleted_at IS NULL
+  AND COALESCE(r.clinic_id, 0) = COALESCE(CAST($1 AS BIGINT), 0)
+  AND (CAST($2 AS TEXT) IS NULL
+       OR LOWER(r.name) LIKE '%' || LOWER($2) || '%'
+       OR LOWER(r.code) LIKE '%' || LOWER($2) || '%')
+  AND (CAST($3 AS BOOLEAN) IS NULL OR r.is_system = $3)
+`
+
+type CountRolesParams struct {
+	ClinicID sql.NullInt64
+	Search   sql.NullString
+	IsSystem sql.NullBool
+}
+
+func (q *Queries) CountRoles(ctx context.Context, arg CountRolesParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countRoles, arg.ClinicID, arg.Search, arg.IsSystem)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createRole = `-- name: CreateRole :one
 INSERT INTO roles (clinic_id, code, name, description, is_system, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5,
@@ -36,6 +72,37 @@ func (q *Queries) CreateRole(ctx context.Context, arg CreateRoleParams) (Role, e
 		arg.IsSystem,
 		arg.Now,
 	)
+	var i Role
+	err := row.Scan(
+		&i.ID,
+		&i.ClinicID,
+		&i.Code,
+		&i.Name,
+		&i.Description,
+		&i.IsSystem,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+		&i.CreatedBy,
+		&i.UpdatedBy,
+	)
+	return i, err
+}
+
+const getRole = `-- name: GetRole :one
+SELECT id, clinic_id, code, name, description, is_system, created_at, updated_at, deleted_at, created_by, updated_by FROM roles
+WHERE id = $1 AND deleted_at IS NULL
+  AND COALESCE(clinic_id, 0) = COALESCE(CAST($2 AS BIGINT), 0)
+`
+
+type GetRoleParams struct {
+	ID       int64
+	ClinicID sql.NullInt64
+}
+
+// clinic_id NULL = platform role; a role of another clinic is not found.
+func (q *Queries) GetRole(ctx context.Context, arg GetRoleParams) (Role, error) {
+	row := q.db.QueryRowContext(ctx, getRole, arg.ID, arg.ClinicID)
 	var i Role
 	err := row.Scan(
 		&i.ID,
@@ -101,5 +168,150 @@ type GrantPermissionParams struct {
 // Adds one permission (by code) to a role; unknown codes are ignored.
 func (q *Queries) GrantPermission(ctx context.Context, arg GrantPermissionParams) error {
 	_, err := q.db.ExecContext(ctx, grantPermission, arg.RoleID, arg.Now, arg.Code)
+	return err
+}
+
+const listRoles = `-- name: ListRoles :many
+SELECT r.id, r.clinic_id, r.code, r.name, r.description, r.is_system, r.created_at, r.updated_at, r.deleted_at, r.created_by, r.updated_by,
+       (SELECT COUNT(*) FROM user_roles ur JOIN users u ON u.id = ur.user_id AND u.deleted_at IS NULL
+        WHERE ur.role_id = r.id) AS users_count
+FROM roles r
+WHERE r.deleted_at IS NULL
+  AND COALESCE(r.clinic_id, 0) = COALESCE(CAST($1 AS BIGINT), 0)
+  AND (CAST($2 AS TEXT) IS NULL
+       OR LOWER(r.name) LIKE '%' || LOWER($2) || '%'
+       OR LOWER(r.code) LIKE '%' || LOWER($2) || '%')
+  AND (CAST($3 AS BOOLEAN) IS NULL OR r.is_system = $3)
+ORDER BY
+  CASE WHEN CAST($4 AS TEXT) = 'name' THEN r.name END ASC,
+  CASE WHEN CAST($4 AS TEXT) = '-name' THEN r.name END DESC,
+  CASE WHEN CAST($4 AS TEXT) = '-created_at' THEN r.created_at END DESC,
+  r.created_at, r.id
+LIMIT $6 OFFSET $5
+`
+
+type ListRolesParams struct {
+	ClinicID sql.NullInt64
+	Search   sql.NullString
+	IsSystem sql.NullBool
+	Sort     string
+	Offset   int32
+	Limit    int32
+}
+
+type ListRolesRow struct {
+	ID          int64
+	ClinicID    sql.NullInt64
+	Code        string
+	Name        string
+	Description sql.NullString
+	IsSystem    bool
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	DeletedAt   sql.NullTime
+	CreatedBy   sql.NullInt64
+	UpdatedBy   sql.NullInt64
+	UsersCount  int64
+}
+
+// sort: name | -name | created_at | -created_at.
+func (q *Queries) ListRoles(ctx context.Context, arg ListRolesParams) ([]ListRolesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRoles,
+		arg.ClinicID,
+		arg.Search,
+		arg.IsSystem,
+		arg.Sort,
+		arg.Offset,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRolesRow{}
+	for rows.Next() {
+		var i ListRolesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ClinicID,
+			&i.Code,
+			&i.Name,
+			&i.Description,
+			&i.IsSystem,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+			&i.CreatedBy,
+			&i.UpdatedBy,
+			&i.UsersCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockPlatformAdminRole = `-- name: LockPlatformAdminRole :execrows
+UPDATE roles SET updated_at = updated_at
+WHERE clinic_id IS NULL AND code = 'platform_admin' AND deleted_at IS NULL
+`
+
+// Same job as LockClinic, for platform users and roles.
+func (q *Queries) LockPlatformAdminRole(ctx context.Context) (int64, error) {
+	result, err := q.db.ExecContext(ctx, lockPlatformAdminRole)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const softDeleteRole = `-- name: SoftDeleteRole :exec
+UPDATE roles SET deleted_at = $1, updated_by = $2, updated_at = $1
+WHERE id = $3 AND deleted_at IS NULL
+`
+
+type SoftDeleteRoleParams struct {
+	Now       sql.NullTime
+	UpdatedBy sql.NullInt64
+	ID        int64
+}
+
+func (q *Queries) SoftDeleteRole(ctx context.Context, arg SoftDeleteRoleParams) error {
+	_, err := q.db.ExecContext(ctx, softDeleteRole, arg.Now, arg.UpdatedBy, arg.ID)
+	return err
+}
+
+const updateRole = `-- name: UpdateRole :exec
+UPDATE roles
+SET code = $1, name = $2, description = $3,
+    updated_by = $4, updated_at = $5
+WHERE id = $6 AND deleted_at IS NULL
+`
+
+type UpdateRoleParams struct {
+	Code        string
+	Name        string
+	Description sql.NullString
+	UpdatedBy   sql.NullInt64
+	Now         time.Time
+	ID          int64
+}
+
+func (q *Queries) UpdateRole(ctx context.Context, arg UpdateRoleParams) error {
+	_, err := q.db.ExecContext(ctx, updateRole,
+		arg.Code,
+		arg.Name,
+		arg.Description,
+		arg.UpdatedBy,
+		arg.Now,
+		arg.ID,
+	)
 	return err
 }

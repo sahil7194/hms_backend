@@ -98,3 +98,9 @@ SELECT id, schema_name
 FROM clinics
 WHERE deleted_at IS NULL AND status <> 'closed'
 ORDER BY id;
+
+-- name: LockClinic :execrows
+-- Row lock until commit (works on both databases, unlike FOR UPDATE). Taken first by every
+-- write that checks a per-clinic rule: plan limits, last admin, subscription overlap.
+UPDATE clinics SET updated_at = updated_at
+WHERE id = sqlc.arg('id') AND deleted_at IS NULL;

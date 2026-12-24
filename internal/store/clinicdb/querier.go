@@ -10,6 +10,7 @@ import (
 )
 
 type Querier interface {
+	CountActiveDoctors(ctx context.Context) (int64, error)
 	CountDoctors(ctx context.Context) (int64, error)
 	CountPatients(ctx context.Context) (int64, error)
 	GetDoctorIDByUser(ctx context.Context, userID sql.NullInt64) (int64, error)
@@ -22,6 +23,8 @@ type Querier interface {
 	SeedDoctorSchedule(ctx context.Context, arg SeedDoctorScheduleParams) error
 	SeedMedicine(ctx context.Context, arg SeedMedicineParams) error
 	SeedPatient(ctx context.Context, arg SeedPatientParams) error
+	// The login was deleted; the doctor profile stays.
+	UnlinkDoctorUser(ctx context.Context, arg UnlinkDoctorUserParams) error
 	UpdateSettings(ctx context.Context, arg UpdateSettingsParams) error
 }
 

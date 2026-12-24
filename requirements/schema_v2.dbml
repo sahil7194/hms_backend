@@ -411,6 +411,7 @@ Table public.invoices {
   issued_at                timestamptz
   due_date                 date
   paid_at                  timestamptz
+  note                     varchar(255) [note: 'free text on a manual / corrected invoice']
   ~timestamps
 
   indexes {
@@ -430,6 +431,7 @@ Table public.payments {
   gateway_ref       varchar(100) [note: 'transaction / UTR id']
   gateway_payload   jsonb [note: 'raw webhook body, for disputes']
   paid_at           timestamptz
+  status_reason     varchar(255) [note: 'why it failed or was refunded']
   ~timestamps
 
   indexes {

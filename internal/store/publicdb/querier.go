@@ -7,15 +7,34 @@ package publicdb
 import (
 	"context"
 	"database/sql"
+	"time"
 )
 
 type Querier interface {
 	AssignUserRole(ctx context.Context, arg AssignUserRoleParams) error
+	CancelSubscription(ctx context.Context, arg CancelSubscriptionParams) error
+	// Active holders of clinic_admin (one clinic) or platform_admin (clinic_id NULL).
+	CountActiveAdmins(ctx context.Context, clinicID sql.NullInt64) (int64, error)
 	CountClinicUsers(ctx context.Context, arg CountClinicUsersParams) (int64, error)
 	CountClinics(ctx context.Context, arg CountClinicsParams) (int64, error)
+	CountInvoices(ctx context.Context, arg CountInvoicesParams) (int64, error)
+	CountPayments(ctx context.Context, arg CountPaymentsParams) (int64, error)
+	// Clinics with a running or upcoming subscription on this plan.
+	CountPlanClinics(ctx context.Context, planID int64) (int64, error)
+	CountPlans(ctx context.Context, arg CountPlansParams) (int64, error)
+	CountRoleUsers(ctx context.Context, roleID int64) (int64, error)
+	CountRoles(ctx context.Context, arg CountRolesParams) (int64, error)
+	CountSubscriptions(ctx context.Context, arg CountSubscriptionsParams) (int64, error)
+	CountUsers(ctx context.Context, arg CountUsersParams) (int64, error)
 	// schema_name is set right after with SetClinicSchemaName (it is derived from the id).
 	CreateClinic(ctx context.Context, arg CreateClinicParams) (Clinic, error)
+	// ---------- invoices ----------
+	// invoice_number is set right after with SetInvoiceNumber (it is derived from the id).
+	CreateInvoice(ctx context.Context, arg CreateInvoiceParams) (int64, error)
 	CreatePasswordReset(ctx context.Context, arg CreatePasswordResetParams) error
+	// ---------- payments ----------
+	CreatePayment(ctx context.Context, arg CreatePaymentParams) (int64, error)
+	CreatePlan(ctx context.Context, arg CreatePlanParams) (SubscriptionPlan, error)
 	CreateRole(ctx context.Context, arg CreateRoleParams) (Role, error)
 	CreateSession(ctx context.Context, arg CreateSessionParams) (UserSession, error)
 	CreateSubscription(ctx context.Context, arg CreateSubscriptionParams) (ClinicSubscription, error)
@@ -23,15 +42,24 @@ type Querier interface {
 	//   * pass times from Go (no now()), use CAST(x AS type) not x::type,
 	//   * LOWER(a) = LOWER(b) / LIKE instead of ILIKE.
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
+	ExpireSubscription(ctx context.Context, arg ExpireSubscriptionParams) (int64, error)
 	GetActiveSessionByHash(ctx context.Context, arg GetActiveSessionByHashParams) (UserSession, error)
 	GetClinic(ctx context.Context, id int64) (GetClinicRow, error)
 	GetClinicBySlug(ctx context.Context, slug string) (Clinic, error)
 	// Per-request tenant gate: the only clinic columns the middleware needs.
 	GetClinicTenant(ctx context.Context, id int64) (GetClinicTenantRow, error)
+	GetInvoice(ctx context.Context, id int64) (GetInvoiceRow, error)
+	GetInvoiceIDByNumber(ctx context.Context, invoiceNumber string) (int64, error)
+	GetPayment(ctx context.Context, id int64) (GetPaymentRow, error)
+	GetPaymentByRef(ctx context.Context, arg GetPaymentByRefParams) (Payment, error)
 	GetPlan(ctx context.Context, id int64) (SubscriptionPlan, error)
 	GetPlanByCode(ctx context.Context, code string) (SubscriptionPlan, error)
+	// clinic_id NULL = platform role; a role of another clinic is not found.
+	GetRole(ctx context.Context, arg GetRoleParams) (Role, error)
 	// clinic_id NULL = platform role.
 	GetRoleByCode(ctx context.Context, arg GetRoleByCodeParams) (Role, error)
+	// ---------- subscriptions ----------
+	GetSubscription(ctx context.Context, id int64) (GetSubscriptionRow, error)
 	// Email alone identifies the user (unique among live rows).
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetUserByID(ctx context.Context, id int64) (User, error)
@@ -40,31 +68,74 @@ type Querier interface {
 	GetValidPasswordReset(ctx context.Context, arg GetValidPasswordResetParams) (GetValidPasswordResetRow, error)
 	// Adds one permission (by code) to a role; unknown codes are ignored.
 	GrantPermission(ctx context.Context, arg GrantPermissionParams) error
+	GrantPermissionByID(ctx context.Context, arg GrantPermissionByIDParams) error
+	// Per-request plan gate. Reads the rows, not clinics.current_subscription_id, so a renewal
+	// starting today counts before the nightly job has moved the pointer.
+	HasValidSubscription(ctx context.Context, arg HasValidSubscriptionParams) (bool, error)
 	// A new link makes older unused ones useless.
 	InvalidatePasswordResets(ctx context.Context, arg InvalidatePasswordResetsParams) error
 	ListActiveSessions(ctx context.Context, arg ListActiveSessionsParams) ([]UserSession, error)
 	// Clinics whose schema must be kept migrated.
 	ListClinicSchemas(ctx context.Context) ([]ListClinicSchemasRow, error)
+	// All rows of one clinic, latest start first: overlap checks and picking the current one.
+	ListClinicSubscriptions(ctx context.Context, clinicID int64) ([]ClinicSubscription, error)
 	ListClinicUsers(ctx context.Context, arg ListClinicUsersParams) ([]User, error)
 	// sort: name | -name | created_at | -created_at (default -created_at).
 	ListClinics(ctx context.Context, arg ListClinicsParams) ([]ListClinicsRow, error)
+	// Clinics whose current subscription is not the one running today.
+	ListClinicsWithUpcoming(ctx context.Context, today time.Time) ([]int64, error)
+	// Candidates for the expiry job; the caller compares with "today" in the clinic's timezone.
+	ListEndedSubscriptions(ctx context.Context, onOrBefore time.Time) ([]ListEndedSubscriptionsRow, error)
+	ListInvoicePayments(ctx context.Context, invoiceID int64) ([]ListInvoicePaymentsRow, error)
+	ListInvoices(ctx context.Context, arg ListInvoicesParams) ([]ListInvoicesRow, error)
+	ListPayments(ctx context.Context, arg ListPaymentsParams) ([]ListPaymentsRow, error)
 	ListPermissions(ctx context.Context, scope sql.NullString) ([]Permission, error)
+	// ---------- plans ----------
+	ListPlans(ctx context.Context, arg ListPlansParams) ([]ListPlansRow, error)
+	ListRolePermissions(ctx context.Context, roleID int64) ([]ListRolePermissionsRow, error)
+	// sort: name | -name | created_at | -created_at.
+	ListRoles(ctx context.Context, arg ListRolesParams) ([]ListRolesRow, error)
+	// sort: valid_till | -valid_till | created_at | -created_at (default newest first).
+	ListSubscriptions(ctx context.Context, arg ListSubscriptionsParams) ([]ListSubscriptionsRow, error)
 	// Permission codes put in the access token at login / refresh.
 	ListUserPermissionCodes(ctx context.Context, userID int64) ([]string, error)
+	ListUserRoleAssignments(ctx context.Context, userID int64) ([]ListUserRoleAssignmentsRow, error)
 	ListUserRoles(ctx context.Context, userID int64) ([]ListUserRolesRow, error)
+	// Every filter is optional. sort: name | -name | created_at | -created_at (default -created_at).
+	ListUsers(ctx context.Context, arg ListUsersParams) ([]User, error)
+	// Row lock until commit (works on both databases, unlike FOR UPDATE). Taken first by every
+	// write that checks a per-clinic rule: plan limits, last admin, subscription overlap.
+	LockClinic(ctx context.Context, id int64) (int64, error)
+	// Row lock until commit; taken before reading an invoice that is about to change.
+	LockInvoice(ctx context.Context, id int64) (int64, error)
+	// Same job as LockClinic, for platform users and roles.
+	LockPlatformAdminRole(ctx context.Context) (int64, error)
 	MarkPasswordResetUsed(ctx context.Context, arg MarkPasswordResetUsedParams) error
+	RemoveUserRole(ctx context.Context, arg RemoveUserRoleParams) error
 	RevokeAllSessions(ctx context.Context, arg RevokeAllSessionsParams) error
 	RevokeOtherSessions(ctx context.Context, arg RevokeOtherSessionsParams) (int64, error)
+	RevokePermission(ctx context.Context, arg RevokePermissionParams) error
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) (int64, error)
 	RevokeSessionByHash(ctx context.Context, arg RevokeSessionByHashParams) (int64, error)
 	// New refresh token on the same row, so the session id (and "is_current") stays stable.
 	RotateSession(ctx context.Context, arg RotateSessionParams) error
 	SetClinicCurrentSubscription(ctx context.Context, arg SetClinicCurrentSubscriptionParams) error
 	SetClinicSchemaName(ctx context.Context, arg SetClinicSchemaNameParams) error
+	SetInvoiceNumber(ctx context.Context, arg SetInvoiceNumberParams) error
 	SoftDeleteClinic(ctx context.Context, arg SoftDeleteClinicParams) error
+	SoftDeletePlan(ctx context.Context, arg SoftDeletePlanParams) error
+	SoftDeleteRole(ctx context.Context, arg SoftDeleteRoleParams) error
+	SoftDeleteUser(ctx context.Context, arg SoftDeleteUserParams) error
 	TouchUserLogin(ctx context.Context, arg TouchUserLoginParams) error
 	UpdateClinic(ctx context.Context, arg UpdateClinicParams) (int64, error)
 	UpdateClinicStatus(ctx context.Context, arg UpdateClinicStatusParams) error
+	UpdateDraftInvoice(ctx context.Context, arg UpdateDraftInvoiceParams) error
+	UpdateInvoiceState(ctx context.Context, arg UpdateInvoiceStateParams) error
+	UpdatePaymentStatus(ctx context.Context, arg UpdatePaymentStatusParams) error
+	UpdatePlan(ctx context.Context, arg UpdatePlanParams) error
+	UpdateRole(ctx context.Context, arg UpdateRoleParams) error
+	UpdateSubscriptionTerms(ctx context.Context, arg UpdateSubscriptionTermsParams) error
+	UpdateUser(ctx context.Context, arg UpdateUserParams) error
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error
 	// Seeded from internal/core/perm; safe to re-run.
 	UpsertPermission(ctx context.Context, arg UpsertPermissionParams) error

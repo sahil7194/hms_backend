@@ -49,9 +49,12 @@ func run() error {
 	}
 	defer db.Close()
 
+	deps := app.NewDeps(cfg, db)
+	go deps.Billing.RunExpiry(ctx, time.Hour) // hourly, so every clinic timezone's midnight is caught
+
 	srv := &http.Server{
 		Addr:              ":" + cfg.App.Port,
-		Handler:           app.Handler(app.NewDeps(cfg, db)),
+		Handler:           app.Handler(deps),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,

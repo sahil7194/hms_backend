@@ -34,6 +34,24 @@ func (q *Queries) AssignUserRole(ctx context.Context, arg AssignUserRoleParams) 
 	return err
 }
 
+const countActiveAdmins = `-- name: CountActiveAdmins :one
+SELECT COUNT(DISTINCT u.id)
+FROM users u
+JOIN user_roles ur ON ur.user_id = u.id
+JOIN roles r       ON r.id = ur.role_id AND r.deleted_at IS NULL
+WHERE u.deleted_at IS NULL AND u.is_active
+  AND COALESCE(u.clinic_id, 0) = COALESCE(CAST($1 AS BIGINT), 0)
+  AND r.code IN ('clinic_admin', 'platform_admin') AND r.is_system
+`
+
+// Active holders of clinic_admin (one clinic) or platform_admin (clinic_id NULL).
+func (q *Queries) CountActiveAdmins(ctx context.Context, clinicID sql.NullInt64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countActiveAdmins, clinicID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countClinicUsers = `-- name: CountClinicUsers :one
 SELECT COUNT(*) FROM users
 WHERE clinic_id = $1 AND deleted_at IS NULL
@@ -52,6 +70,41 @@ type CountClinicUsersParams struct {
 
 func (q *Queries) CountClinicUsers(ctx context.Context, arg CountClinicUsersParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countClinicUsers, arg.ClinicID, arg.Search, arg.IsActive)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countUsers = `-- name: CountUsers :one
+SELECT COUNT(*) FROM users u
+WHERE u.deleted_at IS NULL
+  AND (CAST($1 AS BIGINT) IS NULL OR u.clinic_id = $1)
+  AND (CAST($2 AS BOOLEAN) IS NULL OR (u.clinic_id IS NULL) = $2)
+  AND (CAST($3 AS TEXT) IS NULL
+       OR LOWER(u.name) LIKE '%' || LOWER($3) || '%'
+       OR LOWER(u.email) LIKE '%' || LOWER($3) || '%'
+       OR u.phone_number LIKE '%' || $3 || '%')
+  AND (CAST($4 AS BOOLEAN) IS NULL OR u.is_active = $4)
+  AND (CAST($5 AS BIGINT) IS NULL
+       OR EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = u.id AND ur.role_id = $5))
+`
+
+type CountUsersParams struct {
+	ClinicID   sql.NullInt64
+	IsPlatform sql.NullBool
+	Search     sql.NullString
+	IsActive   sql.NullBool
+	RoleID     sql.NullInt64
+}
+
+func (q *Queries) CountUsers(ctx context.Context, arg CountUsersParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countUsers,
+		arg.ClinicID,
+		arg.IsPlatform,
+		arg.Search,
+		arg.IsActive,
+		arg.RoleID,
+	)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -289,6 +342,54 @@ func (q *Queries) ListUserPermissionCodes(ctx context.Context, userID int64) ([]
 	return items, nil
 }
 
+const listUserRoleAssignments = `-- name: ListUserRoleAssignments :many
+SELECT r.id, r.code, r.name, ur.created_at AS assigned_at, ur.created_by AS assigned_by, b.name AS assigned_by_name
+FROM user_roles ur
+JOIN roles r      ON r.id = ur.role_id AND r.deleted_at IS NULL
+LEFT JOIN users b ON b.id = ur.created_by
+WHERE ur.user_id = $1
+ORDER BY r.id
+`
+
+type ListUserRoleAssignmentsRow struct {
+	ID             int64
+	Code           string
+	Name           string
+	AssignedAt     time.Time
+	AssignedBy     sql.NullInt64
+	AssignedByName sql.NullString
+}
+
+func (q *Queries) ListUserRoleAssignments(ctx context.Context, userID int64) ([]ListUserRoleAssignmentsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listUserRoleAssignments, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUserRoleAssignmentsRow{}
+	for rows.Next() {
+		var i ListUserRoleAssignmentsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Code,
+			&i.Name,
+			&i.AssignedAt,
+			&i.AssignedBy,
+			&i.AssignedByName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUserRoles = `-- name: ListUserRoles :many
 SELECT r.id, r.code, r.name
 FROM user_roles ur
@@ -326,6 +427,115 @@ func (q *Queries) ListUserRoles(ctx context.Context, userID int64) ([]ListUserRo
 	return items, nil
 }
 
+const listUsers = `-- name: ListUsers :many
+SELECT u.id, u.clinic_id, u.name, u.email, u.phone_number, u.password_hash, u.is_active, u.last_login_at, u.created_at, u.updated_at, u.deleted_at, u.created_by, u.updated_by FROM users u
+WHERE u.deleted_at IS NULL
+  AND (CAST($1 AS BIGINT) IS NULL OR u.clinic_id = $1)
+  AND (CAST($2 AS BOOLEAN) IS NULL OR (u.clinic_id IS NULL) = $2)
+  AND (CAST($3 AS TEXT) IS NULL
+       OR LOWER(u.name) LIKE '%' || LOWER($3) || '%'
+       OR LOWER(u.email) LIKE '%' || LOWER($3) || '%'
+       OR u.phone_number LIKE '%' || $3 || '%')
+  AND (CAST($4 AS BOOLEAN) IS NULL OR u.is_active = $4)
+  AND (CAST($5 AS BIGINT) IS NULL
+       OR EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = u.id AND ur.role_id = $5))
+ORDER BY
+  CASE WHEN CAST($6 AS TEXT) = 'name' THEN u.name END ASC,
+  CASE WHEN CAST($6 AS TEXT) = '-name' THEN u.name END DESC,
+  CASE WHEN CAST($6 AS TEXT) = 'created_at' THEN u.created_at END ASC,
+  u.created_at DESC, u.id DESC
+LIMIT $8 OFFSET $7
+`
+
+type ListUsersParams struct {
+	ClinicID   sql.NullInt64
+	IsPlatform sql.NullBool
+	Search     sql.NullString
+	IsActive   sql.NullBool
+	RoleID     sql.NullInt64
+	Sort       string
+	Offset     int32
+	Limit      int32
+}
+
+// Every filter is optional. sort: name | -name | created_at | -created_at (default -created_at).
+func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]User, error) {
+	rows, err := q.db.QueryContext(ctx, listUsers,
+		arg.ClinicID,
+		arg.IsPlatform,
+		arg.Search,
+		arg.IsActive,
+		arg.RoleID,
+		arg.Sort,
+		arg.Offset,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []User{}
+	for rows.Next() {
+		var i User
+		if err := rows.Scan(
+			&i.ID,
+			&i.ClinicID,
+			&i.Name,
+			&i.Email,
+			&i.PhoneNumber,
+			&i.PasswordHash,
+			&i.IsActive,
+			&i.LastLoginAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+			&i.CreatedBy,
+			&i.UpdatedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const removeUserRole = `-- name: RemoveUserRole :exec
+DELETE FROM user_roles
+WHERE user_id = $1 AND role_id = $2
+`
+
+type RemoveUserRoleParams struct {
+	UserID int64
+	RoleID int64
+}
+
+func (q *Queries) RemoveUserRole(ctx context.Context, arg RemoveUserRoleParams) error {
+	_, err := q.db.ExecContext(ctx, removeUserRole, arg.UserID, arg.RoleID)
+	return err
+}
+
+const softDeleteUser = `-- name: SoftDeleteUser :exec
+UPDATE users SET deleted_at = $1, updated_by = $2, updated_at = $1
+WHERE id = $3 AND deleted_at IS NULL
+`
+
+type SoftDeleteUserParams struct {
+	Now       sql.NullTime
+	UpdatedBy sql.NullInt64
+	ID        int64
+}
+
+func (q *Queries) SoftDeleteUser(ctx context.Context, arg SoftDeleteUserParams) error {
+	_, err := q.db.ExecContext(ctx, softDeleteUser, arg.Now, arg.UpdatedBy, arg.ID)
+	return err
+}
+
 const touchUserLogin = `-- name: TouchUserLogin :exec
 UPDATE users SET last_login_at = $1
 WHERE id = $2
@@ -338,6 +548,36 @@ type TouchUserLoginParams struct {
 
 func (q *Queries) TouchUserLogin(ctx context.Context, arg TouchUserLoginParams) error {
 	_, err := q.db.ExecContext(ctx, touchUserLogin, arg.Now, arg.ID)
+	return err
+}
+
+const updateUser = `-- name: UpdateUser :exec
+UPDATE users
+SET name = $1, email = $2, phone_number = $3,
+    is_active = $4, updated_by = $5, updated_at = $6
+WHERE id = $7 AND deleted_at IS NULL
+`
+
+type UpdateUserParams struct {
+	Name        string
+	Email       string
+	PhoneNumber sql.NullString
+	IsActive    bool
+	UpdatedBy   sql.NullInt64
+	Now         time.Time
+	ID          int64
+}
+
+func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) error {
+	_, err := q.db.ExecContext(ctx, updateUser,
+		arg.Name,
+		arg.Email,
+		arg.PhoneNumber,
+		arg.IsActive,
+		arg.UpdatedBy,
+		arg.Now,
+		arg.ID,
+	)
 	return err
 }
 

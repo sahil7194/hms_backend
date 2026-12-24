@@ -106,13 +106,12 @@ func All() []Permission {
 		"medicine":     {MedicineView, MedicineCreate, MedicineUpdate},
 	}
 	platform := map[string][]string{
-		"platform": {
-			PlatformClinicView, PlatformClinicCreate, PlatformClinicUpdate, PlatformClinicDelete,
-			PlatformPlanView, PlatformPlanCreate, PlatformPlanUpdate, PlatformPlanDelete,
-			PlatformRoleView, PlatformRoleCreate, PlatformRoleUpdate, PlatformRoleDelete,
-			PlatformSubscriptionManage, PlatformInvoiceView, PlatformInvoiceManage,
-			PlatformUserView, PlatformUserCreate, PlatformUserUpdate, PlatformUserDelete,
-		},
+		"clinic":       {PlatformClinicView, PlatformClinicCreate, PlatformClinicUpdate, PlatformClinicDelete},
+		"plan":         {PlatformPlanView, PlatformPlanCreate, PlatformPlanUpdate, PlatformPlanDelete},
+		"role":         {PlatformRoleView, PlatformRoleCreate, PlatformRoleUpdate, PlatformRoleDelete},
+		"subscription": {PlatformSubscriptionManage},
+		"invoice":      {PlatformInvoiceView, PlatformInvoiceManage},
+		"user":         {PlatformUserView, PlatformUserCreate, PlatformUserUpdate, PlatformUserDelete},
 	}
 	var out []Permission
 	for _, group := range []struct {

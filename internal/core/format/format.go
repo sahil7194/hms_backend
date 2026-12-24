@@ -85,3 +85,33 @@ func Today(tz string) time.Time {
 	y, m, d := time.Now().In(Location(tz)).Date()
 	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 }
+
+// StartOfDay is midnight of the calendar date d in tz, in UTC.
+func StartOfDay(d time.Time, tz string) time.Time {
+	y, m, day := d.Date()
+	return time.Date(y, m, day, 0, 0, 0, 0, Location(tz)).UTC()
+}
+
+// ParseTimestamp reads YYYY-MM-DDTHH:mm[:ss] written in tz.
+func ParseTimestamp(s, tz string) (time.Time, error) {
+	t, err := time.ParseInLocation(TimestampLayout, s, Location(tz))
+	if err != nil {
+		t, err = time.ParseInLocation("2006-01-02T15:04", s, Location(tz))
+	}
+	return t.UTC(), err
+}
+
+// AddMonths adds n months, clamped to the month end: 31-01 + 1 month = 28-02.
+func AddMonths(d time.Time, n int) time.Time {
+	y, m, day := d.Date()
+	last := time.Date(y, m+time.Month(n)+1, 0, 0, 0, 0, 0, time.UTC)
+	return time.Date(last.Year(), last.Month(), min(day, last.Day()), 0, 0, 0, 0, time.UTC)
+}
+
+// NullInt32 renders a nullable integer column.
+func NullInt32(n sql.NullInt32) *int32 {
+	if !n.Valid {
+		return nil
+	}
+	return &n.Int32
+}

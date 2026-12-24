@@ -9,16 +9,17 @@ import (
 	"log/slog"
 	"math/big"
 	"net/http"
-	"strconv"
 	"time"
 
 	"hms_backend/internal/config"
 	coreauth "hms_backend/internal/core/auth"
 	"hms_backend/internal/core/format"
 	"hms_backend/internal/core/httpx"
+	"hms_backend/internal/core/money"
 	"hms_backend/internal/core/perm"
 	"hms_backend/internal/core/tenant"
 	"hms_backend/internal/database"
+	"hms_backend/internal/modules/billing"
 	"hms_backend/internal/modules/identity"
 	"hms_backend/internal/store/clinicdb"
 	"hms_backend/internal/store/publicdb"
@@ -55,7 +56,7 @@ type OnboardInput struct {
 
 // Onboard creates the clinic and everything it starts with, then its schema:
 //
-//  1. one transaction in public: clinic (status provisioning), first subscription,
+//  1. one transaction in public: clinic (status provisioning), first subscription + invoice,
 //     default roles with permissions, admin user with role clinic_admin;
 //  2. tenant.Provision: CREATE SCHEMA clinic_<id> + tenant migrations (settings row included);
 //  3. status → active.
@@ -156,31 +157,15 @@ func (s *Service) Provision(ctx context.Context, clinicID int64) error {
 	})
 }
 
+// firstSubscription starts the chosen plan today (a free plan as a trial) and bills it.
 func (s *Service) firstSubscription(ctx context.Context, q *publicdb.Queries, c publicdb.Clinic, plan publicdb.SubscriptionPlan, now time.Time) error {
-	from := format.Today(c.Timezone)
-	till := from.AddDate(0, int(plan.ValidityMonths), -1)
 	status := publicdb.SubscriptionStatusActive
-	if price, _ := strconv.ParseFloat(plan.Price, 64); price == 0 {
+	if money.FromDB(plan.Price) == 0 {
 		status = publicdb.SubscriptionStatusTrial
 	}
-	sub, err := q.CreateSubscription(ctx, publicdb.CreateSubscriptionParams{
-		ClinicID:           c.ID,
-		SubscriptionPlanID: plan.ID,
-		Status:             status,
-		Price:              plan.Price,
-		MaxDoctors:         plan.MaxDoctors,
-		MaxUsers:           plan.MaxUsers,
-		ValidFrom:          from,
-		ValidTill:          till,
-		AutoRenew:          false,
-		Now:                now,
-	})
-	if err != nil {
-		return err
-	}
-	return q.SetClinicCurrentSubscription(ctx, publicdb.SetClinicCurrentSubscriptionParams{
-		ID: c.ID, SubscriptionID: sql.NullInt64{Int64: sub.ID, Valid: true}, Now: now,
-	})
+	_, err := billing.Start(ctx, q, billing.Clinic{ID: c.ID, Name: c.Name, Gstin: c.Gstin, Timezone: c.Timezone},
+		plan, status, format.Today(c.Timezone), false, now)
+	return err
 }
 
 // CreateDefaultRoles copies the §D2 role templates into a clinic and returns

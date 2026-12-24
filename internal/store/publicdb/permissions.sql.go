@@ -11,6 +11,23 @@ import (
 	"time"
 )
 
+const grantPermissionByID = `-- name: GrantPermissionByID :exec
+INSERT INTO role_permissions (role_id, permission_id, created_at)
+VALUES ($1, $2, $3)
+ON CONFLICT (role_id, permission_id) DO NOTHING
+`
+
+type GrantPermissionByIDParams struct {
+	RoleID       int64
+	PermissionID int64
+	Now          time.Time
+}
+
+func (q *Queries) GrantPermissionByID(ctx context.Context, arg GrantPermissionByIDParams) error {
+	_, err := q.db.ExecContext(ctx, grantPermissionByID, arg.RoleID, arg.PermissionID, arg.Now)
+	return err
+}
+
 const listPermissions = `-- name: ListPermissions :many
 SELECT id, code, module, scope, description, created_at, updated_at FROM permissions
 WHERE (CAST($1 AS TEXT) IS NULL OR CAST(scope AS TEXT) = $1)
@@ -46,6 +63,64 @@ func (q *Queries) ListPermissions(ctx context.Context, scope sql.NullString) ([]
 		return nil, err
 	}
 	return items, nil
+}
+
+const listRolePermissions = `-- name: ListRolePermissions :many
+SELECT p.id, p.code, p.module, rp.created_at AS granted_at
+FROM role_permissions rp
+JOIN permissions p ON p.id = rp.permission_id
+WHERE rp.role_id = $1
+ORDER BY p.module, p.code
+`
+
+type ListRolePermissionsRow struct {
+	ID        int64
+	Code      string
+	Module    string
+	GrantedAt time.Time
+}
+
+func (q *Queries) ListRolePermissions(ctx context.Context, roleID int64) ([]ListRolePermissionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRolePermissions, roleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRolePermissionsRow{}
+	for rows.Next() {
+		var i ListRolePermissionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Code,
+			&i.Module,
+			&i.GrantedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const revokePermission = `-- name: RevokePermission :exec
+DELETE FROM role_permissions
+WHERE role_id = $1 AND permission_id = $2
+`
+
+type RevokePermissionParams struct {
+	RoleID       int64
+	PermissionID int64
+}
+
+func (q *Queries) RevokePermission(ctx context.Context, arg RevokePermissionParams) error {
+	_, err := q.db.ExecContext(ctx, revokePermission, arg.RoleID, arg.PermissionID)
+	return err
 }
 
 const upsertPermission = `-- name: UpsertPermission :exec

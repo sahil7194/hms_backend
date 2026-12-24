@@ -391,6 +391,21 @@ func (q *Queries) ListClinics(ctx context.Context, arg ListClinicsParams) ([]Lis
 	return items, nil
 }
 
+const lockClinic = `-- name: LockClinic :execrows
+UPDATE clinics SET updated_at = updated_at
+WHERE id = $1 AND deleted_at IS NULL
+`
+
+// Row lock until commit (works on both databases, unlike FOR UPDATE). Taken first by every
+// write that checks a per-clinic rule: plan limits, last admin, subscription overlap.
+func (q *Queries) LockClinic(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, lockClinic, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setClinicCurrentSubscription = `-- name: SetClinicCurrentSubscription :exec
 UPDATE clinics SET current_subscription_id = $1, updated_at = $2
 WHERE id = $3
