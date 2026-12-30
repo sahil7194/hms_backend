@@ -902,6 +902,101 @@ Payments are never deleted – use `failed` / `refunded`.
 
 ---
 
+## B6. Website leads – `/api/v1/platform/leads`
+
+Messages from the website's Contact us page.
+
+### B6.1 Lead object
+
+```json
+{
+  "id": 41,
+  "name": "Meera Joshi",
+  "organisation": "Joshi Skin Clinic",
+  "email": "meera@example.com",
+  "phone": "+919876511223",
+  "role": "Doctor",
+  "topic": "Booking a demo",
+  "message": "We have two doctors.",
+  "status": "new",
+  "campaign": { "id": 3, "slug": "nyr", "name": "New year offer" },
+  "utm_source": "whatsapp",
+  "contacted_at": null,
+  "created_at": "2026-12-30T19:55:29",
+  "updated_at": "2026-12-30T19:55:29"
+}
+```
+
+- `role` and `topic` are the words shown on the form.
+- `campaign` and `utm_source` come from the link the visitor used; `null` = came without one. SSS staff can change both.
+
+### B6.2 Status and campaign
+
+- `PATCH /platform/leads/{id}/status` – `{ "status": "contacted" }`. `contacted_at` keeps the first time; going back to `new` clears it.
+- `PUT /platform/leads/{id}/campaign` – `{ "campaign_slug": "nyr", "utm_source": "whatsapp" }`. `null` = none. An unknown slug is a `422` on `campaign_slug`.
+
+### B6.3 Endpoints
+
+| Method | Path | perm | Notes |
+|---|---|---|---|
+| GET | `/platform/leads?status=&topic=&campaign=&no_campaign=&search=` | `platform.lead.view` | newest first; `campaign` is a slug; search in name, organisation, email, phone |
+| GET | `/platform/leads/summary` | `platform.lead.view` | `{ "new", "contacted", "closed", "last_7_days", "campaigns": [{ id, slug, name }] }` |
+| GET | `/platform/leads/{id}` | `platform.lead.view` | |
+| PATCH | `/platform/leads/{id}/status` | `platform.lead.update` | §B6.2 |
+| PUT | `/platform/leads/{id}/campaign` | `platform.lead.update` | §B6.2 |
+| POST | `/website/leads` | `X-Website-Key` | §B6.4 |
+
+### B6.4 From the website – `POST /website/leads`
+
+Called by the website's server, never by a browser. `X-Website-Key` must equal `WEBSITE_API_KEY`; with no key set every call is a `401`.
+
+Body: `name`, `organisation`, `email`, `phone` (E.164), `role`, `topic`, `message` (required), and `campaign_slug`, `utm_source`,
+`utm_medium`, `utm_campaign` from the link. The campaign is found by its slug, else by the tags. Tags that are malformed or match nothing never refuse the lead.
+
+---
+
+## B7. Campaigns – `/api/v1/platform/campaigns`
+
+A campaign gives a short link, `<website>/c/<slug>`, that opens a page of the website with utm tags.
+
+### B7.1 Campaign object / create / update
+
+```json
+{
+  "name": "New year offer",
+  "slug": "nyr",
+  "landing_path": "/pricing",
+  "utm_source": "whatsapp",
+  "utm_medium": "message",
+  "utm_campaign": null,
+  "utm_term": null,
+  "utm_content": null,
+  "starts_on": "01-12-2026",
+  "ends_on": null
+}
+```
+
+- `slug`: 2–4 letters and digits, stored in lower case; unique; cannot change after create.
+- `landing_path`: a path on the website, not a full address.
+- `utm_*`: stored in lower case with spaces as `_`; letters, digits, `.`, `-`, `_`. `utm_campaign: null` = the slug.
+- Response adds `id`, `status`, `visits`, `leads`, `created_at`, `updated_at`.
+- `status` (first that applies): `ended`, `paused`, `scheduled`, `active`.
+- `visits` counts openings of the short link while active, without known robots. Campaigns are never deleted – pause them.
+
+### B7.2 Endpoints
+
+| Method | Path | perm | Notes |
+|---|---|---|---|
+| GET | `/platform/campaigns?status=&utm_source=&search=` | `platform.campaign.view` | newest first; search in name and slug |
+| GET | `/platform/campaigns/summary` | `platform.campaign.view` | `{ "active", "visits", "leads", "sources": ["whatsapp"] }` |
+| GET | `/platform/campaigns/{id}` | `platform.campaign.view` | |
+| POST | `/platform/campaigns` | `platform.campaign.create` | |
+| PUT | `/platform/campaigns/{id}` | `platform.campaign.update` | |
+| PATCH | `/platform/campaigns/{id}/status` | `platform.campaign.update` | `{ "status": "paused" }` or `"active"` |
+| POST | `/website/campaigns/{slug}/open?count=` | `X-Website-Key` | returns `path`, `slug` and the utm tags, and counts the visit unless `count=false`. Not active: only `path` is set and nothing is counted |
+
+---
+
 # Part C — Clinic schema (per tenant)
 
 Tables: `settings`, `doctors`, `doctor_schedules`, `doctor_leaves`, `patients`, `appointments`,
@@ -1671,6 +1766,7 @@ No hard delete – set `is_active: false` (`DELETE` does that).
 | `appointment_status` | `booked`, `checked_in`, `in_consultation`, `completed`, `cancelled`, `no_show` |
 | `queue_status` | `waiting`, `called`, `in_consultation`, `completed`, `skipped`, `cancelled` |
 | `consultation_status` | `draft`, `completed`, `cancelled` |
+| `website_lead_status` | `new`, `contacted`, `closed` |
 | `permission_scope` | `platform`, `clinic` |
 
 `GET /api/v1/meta/enums` returns this table as JSON for dropdowns.
@@ -1699,6 +1795,8 @@ No hard delete – set `is_active: false` (`DELETE` does that).
 `platform.clinic.view`, `platform.clinic.create`, `platform.clinic.update`, `platform.clinic.delete`,
 `platform.plan.view`, `platform.plan.create`, `platform.plan.update`, `platform.plan.delete`,
 `platform.coupon.view`, `platform.coupon.create`, `platform.coupon.update`, `platform.coupon.delete`,
+`platform.lead.view`, `platform.lead.update`,
+`platform.campaign.view`, `platform.campaign.create`, `platform.campaign.update`,
 `platform.role.view`, `platform.role.create`, `platform.role.update`, `platform.role.delete`,
 `platform.subscription.manage`, `platform.invoice.view`, `platform.invoice.manage`,
 `platform.user.view`, `platform.user.create`, `platform.user.update`, `platform.user.delete`
@@ -1740,6 +1838,8 @@ Every table in `schema_v2.dbml` and where it is served.
 | `coupons`, `coupon_plans`, `coupon_redemptions` | `/platform/coupons` | §B2a |
 | `invoices` | `/platform/invoices`, `/clinic/invoices` | §B4 |
 | `payments` | `/platform/payments`, `/platform/invoices/{id}/payments`, `/webhooks/payments/{gateway}` | §B5 |
+| `website_leads` | `/platform/leads`, `/website/leads` | §B6 |
+| `marketing_campaigns` | `/platform/campaigns`, `/website/campaigns/{slug}/open` | §B7 |
 
 **Part C – Clinic (`clinic_<id>`)**
 

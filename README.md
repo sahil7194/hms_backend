@@ -51,6 +51,7 @@ internal/
     users/ roles/          A2–A3  one service each for /… (own clinic) and /platform/… (SSS)
     platform/clinics       B1  onboarding, clinic profile
     billing/               B2–B5  plans, subscriptions, invoices, payments, webhook, expiry job
+    marketing/             B6–B7  website leads, campaigns and their links
     identity/              user objects shared by the modules above
     clinic/settings        Part C1  ← template for new modules
   app/            wires everything into one http.Handler

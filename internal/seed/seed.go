@@ -151,7 +151,7 @@ func describe(code string) string {
 		"user": "users", "role": "roles", "settings": "clinic settings", "billing": "subscription & invoices",
 		"doctor": "doctors", "patient": "patients", "appointment": "appointments", "queue": "queue",
 		"consultation": "consultations", "vitals": "vitals", "medicine": "medicines",
-		"clinic": "clinics", "plan": "plans", "coupon": "coupons", "invoice": "invoices", "subscription": "subscriptions",
+		"clinic": "clinics", "plan": "plans", "coupon": "coupons", "lead": "leads", "campaign": "campaigns", "invoice": "invoices", "subscription": "subscriptions",
 	}
 	verbs := map[string]string{"view": "View", "create": "Create", "update": "Edit", "delete": "Delete", "cancel": "Cancel"}
 	parts := strings.Split(strings.TrimPrefix(code, "platform."), ".")

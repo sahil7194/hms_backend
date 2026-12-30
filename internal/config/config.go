@@ -22,6 +22,8 @@ type Config struct {
 	Auth Auth
 	// Payment gateway name → webhook signing secret. Gateways not listed are refused.
 	PaymentWebhookSecrets map[string]string
+	// Shared secret of the marketing website's server (/website routes). Empty = every call is refused.
+	WebsiteAPIKey string
 }
 
 type App struct {
@@ -61,7 +63,7 @@ func Load() (Config, error) {
 			Env:                env("APP_ENV", "local"),
 			Port:               env("APP_PORT", "8080"),
 			FrontendURL:        strings.TrimRight(env("APP_FRONTEND_URL", "http://localhost:4200"), "/"),
-			CORSAllowedOrigins: splitList(env("CORS_ALLOWED_ORIGINS", "http://localhost:4200")),
+			CORSAllowedOrigins: splitOrigins(env("CORS_ALLOWED_ORIGINS", "http://localhost:4200")),
 		},
 		DB: DB{
 			Driver:       env("DB_DRIVER", DriverPostgres),
@@ -77,6 +79,10 @@ func Load() (Config, error) {
 		},
 	}
 	cfg.PaymentWebhookSecrets = envSecrets("PAYMENT_WEBHOOK_SECRETS", &errs)
+	cfg.WebsiteAPIKey = env("WEBSITE_API_KEY", "")
+	if n := len(cfg.WebsiteAPIKey); n > 0 && n < 32 {
+		errs = append(errs, errors.New("WEBSITE_API_KEY must be at least 32 characters, or empty"))
+	}
 	if err := cfg.DB.Validate(); err != nil {
 		errs = append(errs, err)
 	}
@@ -129,6 +135,16 @@ func envSecrets(key string, errs *[]error) map[string]string {
 			continue
 		}
 		out[name] = secret
+	}
+	return out
+}
+
+// splitOrigins reads a comma-separated origin list. Browsers send origins in
+// lowercase without a trailing slash, so "https://App.example.com/" is cleaned up.
+func splitOrigins(s string) []string {
+	out := splitList(s)
+	for i, o := range out {
+		out[i] = strings.ToLower(strings.TrimRight(o, "/"))
 	}
 	return out
 }

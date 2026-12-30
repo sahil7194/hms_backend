@@ -81,6 +81,13 @@ const (
 	PlatformCouponUpdate = "platform.coupon.update"
 	PlatformCouponDelete = "platform.coupon.delete"
 
+	PlatformLeadView   = "platform.lead.view"
+	PlatformLeadUpdate = "platform.lead.update"
+
+	PlatformCampaignView   = "platform.campaign.view"
+	PlatformCampaignCreate = "platform.campaign.create"
+	PlatformCampaignUpdate = "platform.campaign.update"
+
 	PlatformRoleView   = "platform.role.view"
 	PlatformRoleCreate = "platform.role.create"
 	PlatformRoleUpdate = "platform.role.update"
@@ -114,6 +121,8 @@ func All() []Permission {
 		"clinic":       {PlatformClinicView, PlatformClinicCreate, PlatformClinicUpdate, PlatformClinicDelete},
 		"plan":         {PlatformPlanView, PlatformPlanCreate, PlatformPlanUpdate, PlatformPlanDelete},
 		"coupon":       {PlatformCouponView, PlatformCouponCreate, PlatformCouponUpdate, PlatformCouponDelete},
+		"lead":         {PlatformLeadView, PlatformLeadUpdate},
+		"campaign":     {PlatformCampaignView, PlatformCampaignCreate, PlatformCampaignUpdate},
 		"role":         {PlatformRoleView, PlatformRoleCreate, PlatformRoleUpdate, PlatformRoleDelete},
 		"subscription": {PlatformSubscriptionManage},
 		"invoice":      {PlatformInvoiceView, PlatformInvoiceManage},

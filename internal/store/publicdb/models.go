@@ -895,6 +895,67 @@ func AllSubscriptionStatusValues() []SubscriptionStatus {
 	}
 }
 
+type WebsiteLeadStatus string
+
+const (
+	WebsiteLeadStatusNew       WebsiteLeadStatus = "new"
+	WebsiteLeadStatusContacted WebsiteLeadStatus = "contacted"
+	WebsiteLeadStatusClosed    WebsiteLeadStatus = "closed"
+)
+
+func (e *WebsiteLeadStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = WebsiteLeadStatus(s)
+	case string:
+		*e = WebsiteLeadStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for WebsiteLeadStatus: %T", src)
+	}
+	return nil
+}
+
+type NullWebsiteLeadStatus struct {
+	WebsiteLeadStatus WebsiteLeadStatus
+	Valid             bool // Valid is true if WebsiteLeadStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullWebsiteLeadStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.WebsiteLeadStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.WebsiteLeadStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullWebsiteLeadStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.WebsiteLeadStatus), nil
+}
+
+func (e WebsiteLeadStatus) Valid() bool {
+	switch e {
+	case WebsiteLeadStatusNew,
+		WebsiteLeadStatusContacted,
+		WebsiteLeadStatusClosed:
+		return true
+	}
+	return false
+}
+
+func AllWebsiteLeadStatusValues() []WebsiteLeadStatus {
+	return []WebsiteLeadStatus{
+		WebsiteLeadStatusNew,
+		WebsiteLeadStatusContacted,
+		WebsiteLeadStatusClosed,
+	}
+}
+
 type Clinic struct {
 	ID                    int64
 	Name                  string
@@ -984,6 +1045,24 @@ type Invoice struct {
 	DiscountAmount       string
 	CouponCode           sql.NullString
 	CouponDetail         sql.NullString
+}
+
+type MarketingCampaign struct {
+	ID          int64
+	Name        string
+	Slug        string
+	LandingPath string
+	UtmSource   string
+	UtmMedium   string
+	UtmCampaign sql.NullString
+	UtmTerm     sql.NullString
+	UtmContent  sql.NullString
+	StartsOn    time.Time
+	EndsOn      sql.NullTime
+	IsPaused    bool
+	Visits      int64
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 type PasswordReset struct {
@@ -1088,4 +1167,21 @@ type UserSession struct {
 	ExpiresAt        time.Time
 	RevokedAt        sql.NullTime
 	CreatedAt        time.Time
+}
+
+type WebsiteLead struct {
+	ID           int64
+	Name         string
+	Organisation string
+	Email        string
+	Phone        string
+	Role         string
+	Topic        string
+	Message      string
+	Status       WebsiteLeadStatus
+	CampaignID   sql.NullInt64
+	UtmSource    sql.NullString
+	ContactedAt  sql.NullTime
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }

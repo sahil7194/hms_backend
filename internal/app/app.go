@@ -22,6 +22,7 @@ import (
 	"hms_backend/internal/modules/clinic/patients"
 	"hms_backend/internal/modules/clinic/queue"
 	"hms_backend/internal/modules/clinic/settings"
+	"hms_backend/internal/modules/marketing"
 	"hms_backend/internal/modules/platform/clinics"
 	"hms_backend/internal/modules/roles"
 	"hms_backend/internal/modules/users"
@@ -59,6 +60,7 @@ func NewDeps(cfg config.Config, db *database.DB) *Deps {
 //	/api/v1/platform/*  SSS users only                    (Part B)
 //	/api/v1/...         clinic users, tenant-scoped       (Part C)
 //	/api/v1/webhooks/*  gateway signature, no JWT
+//	/api/v1/website/*   the marketing website's server, X-Website-Key, no JWT
 func Handler(d *Deps) http.Handler {
 	r := router.New()
 	r.Handle("GET /up", health(d.DB))
@@ -82,6 +84,9 @@ func Handler(d *Deps) http.Handler {
 	roles.RegisterPlatform(platform, roleSvc)
 	billing.RegisterPlatform(platform, d.Billing)
 	billing.RegisterWebhooks(v1, d.Billing)
+	marketingSvc := marketing.NewService(d.Public)
+	marketing.RegisterPlatform(platform, marketingSvc)
+	marketing.RegisterWebsite(v1, marketingSvc, d.Cfg.WebsiteAPIKey)
 
 	// Clinic users on their own clinic's public data; works without a valid plan.
 	clinic := authed.Group("", mw.Tenant(d.Public))

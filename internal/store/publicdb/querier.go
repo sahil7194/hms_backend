@@ -17,6 +17,8 @@ type Querier interface {
 	ClearCouponPlans(ctx context.Context, couponID int64) error
 	// Active holders of clinic_admin (one clinic) or platform_admin (clinic_id NULL).
 	CountActiveAdmins(ctx context.Context, clinicID sql.NullInt64) (int64, error)
+	CountCampaignVisit(ctx context.Context, id int64) error
+	CountCampaigns(ctx context.Context, arg CountCampaignsParams) (int64, error)
 	CountClinicCouponUses(ctx context.Context, arg CountClinicCouponUsesParams) (int64, error)
 	CountClinicUsers(ctx context.Context, arg CountClinicUsersParams) (int64, error)
 	CountClinics(ctx context.Context, arg CountClinicsParams) (int64, error)
@@ -24,6 +26,7 @@ type Querier interface {
 	CountCouponRedemptions(ctx context.Context, couponID int64) (int64, error)
 	CountCouponsByStatus(ctx context.Context, arg CountCouponsByStatusParams) ([]CountCouponsByStatusRow, error)
 	CountInvoices(ctx context.Context, arg CountInvoicesParams) (int64, error)
+	CountLeads(ctx context.Context, arg CountLeadsParams) (int64, error)
 	CountPayments(ctx context.Context, arg CountPaymentsParams) (int64, error)
 	// Clinics with a running or upcoming subscription on this plan.
 	CountPlanClinics(ctx context.Context, planID int64) (int64, error)
@@ -32,6 +35,7 @@ type Querier interface {
 	CountRoles(ctx context.Context, arg CountRolesParams) (int64, error)
 	CountSubscriptions(ctx context.Context, arg CountSubscriptionsParams) (int64, error)
 	CountUsers(ctx context.Context, arg CountUsersParams) (int64, error)
+	CreateCampaign(ctx context.Context, arg CreateCampaignParams) (int64, error)
 	// schema_name is set right after with SetClinicSchemaName (it is derived from the id).
 	CreateClinic(ctx context.Context, arg CreateClinicParams) (Clinic, error)
 	CreateCoupon(ctx context.Context, arg CreateCouponParams) (int64, error)
@@ -39,6 +43,7 @@ type Querier interface {
 	// ---------- invoices ----------
 	// invoice_number is set right after with SetInvoiceNumber (it is derived from the id).
 	CreateInvoice(ctx context.Context, arg CreateInvoiceParams) (int64, error)
+	CreateLead(ctx context.Context, arg CreateLeadParams) (int64, error)
 	CreatePasswordReset(ctx context.Context, arg CreatePasswordResetParams) error
 	// ---------- payments ----------
 	CreatePayment(ctx context.Context, arg CreatePaymentParams) (int64, error)
@@ -52,6 +57,9 @@ type Querier interface {
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	DeleteCoupon(ctx context.Context, id int64) error
 	ExpireSubscription(ctx context.Context, arg ExpireSubscriptionParams) (int64, error)
+	FindCampaignBySlug(ctx context.Context, slug string) (int64, error)
+	// The campaign a full link belongs to: its tags are all we get. The newest wins when two share them.
+	FindCampaignByTags(ctx context.Context, arg FindCampaignByTagsParams) (int64, error)
 	GetActiveSessionByHash(ctx context.Context, arg GetActiveSessionByHashParams) (UserSession, error)
 	GetClinic(ctx context.Context, id int64) (GetClinicRow, error)
 	GetClinicBySlug(ctx context.Context, slug string) (Clinic, error)
@@ -84,6 +92,11 @@ type Querier interface {
 	// A new link makes older unused ones useless.
 	InvalidatePasswordResets(ctx context.Context, arg InvalidatePasswordResetsParams) error
 	ListActiveSessions(ctx context.Context, arg ListActiveSessionsParams) ([]UserSession, error)
+	// Every campaign, for the pickers on the leads pages.
+	ListCampaignOptions(ctx context.Context) ([]ListCampaignOptionsRow, error)
+	ListCampaignSources(ctx context.Context) ([]string, error)
+	// Newest first. status is worked out from the dates, the pause switch and today. id and slug pick a single campaign.
+	ListCampaigns(ctx context.Context, arg ListCampaignsParams) ([]ListCampaignsRow, error)
 	// Clinics whose schema must be kept migrated.
 	ListClinicSchemas(ctx context.Context) ([]ListClinicSchemasRow, error)
 	// All rows of one clinic, latest start first: overlap checks and picking the current one.
@@ -101,6 +114,8 @@ type Querier interface {
 	ListEndedSubscriptions(ctx context.Context, onOrBefore time.Time) ([]ListEndedSubscriptionsRow, error)
 	ListInvoicePayments(ctx context.Context, invoiceID int64) ([]ListInvoicePaymentsRow, error)
 	ListInvoices(ctx context.Context, arg ListInvoicesParams) ([]ListInvoicesRow, error)
+	// Newest first. id picks a single lead. phone is the digits of the search text.
+	ListLeads(ctx context.Context, arg ListLeadsParams) ([]ListLeadsRow, error)
 	ListPayments(ctx context.Context, arg ListPaymentsParams) ([]ListPaymentsRow, error)
 	ListPermissions(ctx context.Context, scope sql.NullString) ([]Permission, error)
 	// ---------- plans ----------
@@ -136,14 +151,22 @@ type Querier interface {
 	RevokeSessionByHash(ctx context.Context, arg RevokeSessionByHashParams) (int64, error)
 	// New refresh token on the same row, so the session id (and "is_current") stays stable.
 	RotateSession(ctx context.Context, arg RotateSessionParams) error
+	SetCampaignPaused(ctx context.Context, arg SetCampaignPausedParams) (int64, error)
 	SetClinicCurrentSubscription(ctx context.Context, arg SetClinicCurrentSubscriptionParams) error
 	SetClinicSchemaName(ctx context.Context, arg SetClinicSchemaNameParams) error
 	SetInvoiceNumber(ctx context.Context, arg SetInvoiceNumberParams) error
+	SetLeadCampaign(ctx context.Context, arg SetLeadCampaignParams) (int64, error)
+	SetLeadStatus(ctx context.Context, arg SetLeadStatusParams) (int64, error)
 	SoftDeleteClinic(ctx context.Context, arg SoftDeleteClinicParams) error
 	SoftDeletePlan(ctx context.Context, arg SoftDeletePlanParams) error
 	SoftDeleteRole(ctx context.Context, arg SoftDeleteRoleParams) error
 	SoftDeleteUser(ctx context.Context, arg SoftDeleteUserParams) error
+	// Totals over every campaign. active: running today and not paused.
+	SumCampaigns(ctx context.Context, today time.Time) (SumCampaignsRow, error)
+	// Totals over every lead, for the cards.
+	SumLeads(ctx context.Context, since time.Time) (SumLeadsRow, error)
 	TouchUserLogin(ctx context.Context, arg TouchUserLoginParams) error
+	UpdateCampaign(ctx context.Context, arg UpdateCampaignParams) error
 	UpdateClinic(ctx context.Context, arg UpdateClinicParams) (int64, error)
 	UpdateClinicStatus(ctx context.Context, arg UpdateClinicStatusParams) error
 	UpdateCoupon(ctx context.Context, arg UpdateCouponParams) error

@@ -144,6 +144,12 @@ Enum public.coupon_discount_type {
   flat
 }
 
+Enum public.website_lead_status {
+  new
+  contacted
+  closed
+}
+
 Enum public.invoice_status {
   draft
   issued
@@ -397,6 +403,44 @@ Table public.clinic_subscriptions {
     (clinic_id, valid_till) [note: 'history / current-plan lookup']
     (status, valid_till)    [note: 'nightly expiry job']
     subscription_plan_id
+  }
+}
+
+Table public.marketing_campaigns {
+  id            bigint [pk, increment]
+  name          varchar(100) [not null]
+  slug          varchar(4) [not null, unique, note: 'lower case; cannot change after create']
+  landing_path  varchar(100) [not null, note: 'page of the website']
+  utm_source    varchar(60) [not null]
+  utm_medium    varchar(60) [not null]
+  utm_campaign  varchar(60) [note: 'null = the slug']
+  utm_term      varchar(60)
+  utm_content   varchar(60)
+  starts_on     date [not null]
+  ends_on       date [note: 'null = no end date']
+  is_paused     boolean [not null, default: false]
+  visits        bigint [not null, default: 0]
+  ~timestamps
+}
+
+Table public.website_leads {
+  id            bigint [pk, increment]
+  name          varchar(150) [not null]
+  organisation  varchar(200) [not null]
+  email         varchar(255) [not null]
+  phone         varchar(20) [not null, note: 'E.164']
+  role          varchar(60) [not null]
+  topic         varchar(60) [not null]
+  message       text [not null]
+  status        public.website_lead_status [not null, default: 'new']
+  campaign_id   bigint [ref: > public.marketing_campaigns.id, note: 'null = came without a campaign link']
+  utm_source    varchar(60)
+  contacted_at  timestamptz
+  ~timestamps
+
+  indexes {
+    created_at
+    campaign_id
   }
 }
 
@@ -762,6 +806,11 @@ TableGroup platform_rbac [color: #2C3E50] {
   public.permissions
   public.role_permissions
   public.user_roles
+}
+
+TableGroup platform_marketing [color: #D97706] {
+  public.marketing_campaigns
+  public.website_leads
 }
 
 TableGroup platform_billing [color: #24BAB1] {
