@@ -3,6 +3,7 @@ package marketing
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"regexp"
 	"strings"
@@ -113,9 +114,18 @@ func (s *Service) CreateLead(ctx context.Context, in LeadInput) error {
 	if err != nil {
 		return err
 	}
+	metadata := sql.NullString{}
+	if in.Metadata != nil {
+		b, err := json.Marshal(in.Metadata)
+		if err != nil {
+			return err
+		}
+		metadata = sql.NullString{String: string(b), Valid: true}
+	}
 	_, err = s.q.CreateLead(ctx, publicdb.CreateLeadParams{
 		Name: *in.Name, Organisation: *in.Organisation, Email: *in.Email, Phone: *in.Phone, Role: *in.Role, Topic: *in.Topic, Message: *in.Message,
-		CampaignID: campaign, UtmSource: null.String(in.UtmSource), Now: s.now(),
+		CampaignID: campaign, UtmSource: null.String(in.UtmSource),
+		Plan: null.String(in.Plan), PlanUsers: null.Int32(in.PlanUsers), Metadata: metadata, Now: s.now(),
 	})
 	return err
 }

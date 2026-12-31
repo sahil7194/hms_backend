@@ -50,9 +50,11 @@ func (q *Queries) CountLeads(ctx context.Context, arg CountLeadsParams) (int64, 
 }
 
 const createLead = `-- name: CreateLead :one
-INSERT INTO website_leads (name, organisation, email, phone, role, topic, message, campaign_id, utm_source, created_at, updated_at)
+INSERT INTO website_leads (name, organisation, email, phone, role, topic, message, campaign_id, utm_source,
+                           plan, plan_users, metadata, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6,
-        $7, $8, $9, $10, $10)
+        $7, $8, $9,
+        $10, $11, $12, $13, $13)
 RETURNING id
 `
 
@@ -66,6 +68,9 @@ type CreateLeadParams struct {
 	Message      string
 	CampaignID   sql.NullInt64
 	UtmSource    sql.NullString
+	Plan         sql.NullString
+	PlanUsers    sql.NullInt32
+	Metadata     sql.NullString
 	Now          time.Time
 }
 
@@ -80,6 +85,9 @@ func (q *Queries) CreateLead(ctx context.Context, arg CreateLeadParams) (int64, 
 		arg.Message,
 		arg.CampaignID,
 		arg.UtmSource,
+		arg.Plan,
+		arg.PlanUsers,
+		arg.Metadata,
 		arg.Now,
 	)
 	var id int64
@@ -88,7 +96,7 @@ func (q *Queries) CreateLead(ctx context.Context, arg CreateLeadParams) (int64, 
 }
 
 const listLeads = `-- name: ListLeads :many
-SELECT l.id, l.name, l.organisation, l.email, l.phone, l.role, l.topic, l.message, l.status, l.campaign_id, l.utm_source, l.contacted_at, l.created_at, l.updated_at, c.slug AS campaign_slug, c.name AS campaign_name
+SELECT l.id, l.name, l.organisation, l.email, l.phone, l.role, l.topic, l.message, l.status, l.campaign_id, l.utm_source, l.contacted_at, l.created_at, l.updated_at, l.plan, l.plan_users, l.metadata, c.slug AS campaign_slug, c.name AS campaign_name
 FROM website_leads l
 LEFT JOIN marketing_campaigns c ON c.id = l.campaign_id
 WHERE (CAST($1 AS BIGINT) IS NULL OR l.id = $1)
@@ -131,6 +139,9 @@ type ListLeadsRow struct {
 	ContactedAt  sql.NullTime
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+	Plan         sql.NullString
+	PlanUsers    sql.NullInt32
+	Metadata     sql.NullString
 	CampaignSlug sql.NullString
 	CampaignName sql.NullString
 }
@@ -170,6 +181,9 @@ func (q *Queries) ListLeads(ctx context.Context, arg ListLeadsParams) ([]ListLea
 			&i.ContactedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Plan,
+			&i.PlanUsers,
+			&i.Metadata,
 			&i.CampaignSlug,
 			&i.CampaignName,
 		); err != nil {

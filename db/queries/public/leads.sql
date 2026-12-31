@@ -38,9 +38,11 @@ SELECT COUNT(CASE WHEN status = 'new' THEN 1 END) AS new,
 FROM website_leads;
 
 -- name: CreateLead :one
-INSERT INTO website_leads (name, organisation, email, phone, role, topic, message, campaign_id, utm_source, created_at, updated_at)
+INSERT INTO website_leads (name, organisation, email, phone, role, topic, message, campaign_id, utm_source,
+                           plan, plan_users, metadata, created_at, updated_at)
 VALUES (sqlc.arg('name'), sqlc.arg('organisation'), sqlc.arg('email'), sqlc.arg('phone'), sqlc.arg('role'), sqlc.arg('topic'),
-        sqlc.arg('message'), sqlc.narg('campaign_id'), sqlc.narg('utm_source'), sqlc.arg('now'), sqlc.arg('now'))
+        sqlc.arg('message'), sqlc.narg('campaign_id'), sqlc.narg('utm_source'),
+        sqlc.narg('plan'), sqlc.narg('plan_users'), sqlc.narg('metadata'), sqlc.arg('now'), sqlc.arg('now'))
 RETURNING id;
 
 -- name: SetLeadStatus :execrows

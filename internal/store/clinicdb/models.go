@@ -1377,4 +1377,7 @@ type WebsiteLead struct {
 	ContactedAt  sql.NullTime
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+	Plan         sql.NullString
+	PlanUsers    sql.NullInt32
+	Metadata     sql.NullString
 }

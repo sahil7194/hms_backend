@@ -1,6 +1,8 @@
 package marketing
 
 import (
+	"encoding/json"
+
 	"hms_backend/internal/core/format"
 	"hms_backend/internal/store/publicdb"
 )
@@ -71,31 +73,38 @@ type CampaignRef struct {
 
 // LeadResource is the §B6.1 object.
 type LeadResource struct {
-	ID           int64        `json:"id"`
-	Name         string       `json:"name"`
-	Organisation string       `json:"organisation"`
-	Email        string       `json:"email"`
-	Phone        string       `json:"phone"`
-	Role         string       `json:"role"`
-	Topic        string       `json:"topic"`
-	Message      string       `json:"message"`
-	Status       string       `json:"status"`
-	Campaign     *CampaignRef `json:"campaign"`
-	UtmSource    *string      `json:"utm_source"`
-	ContactedAt  *string      `json:"contacted_at"`
-	CreatedAt    string       `json:"created_at"`
-	UpdatedAt    string       `json:"updated_at"`
+	ID           int64           `json:"id"`
+	Name         string          `json:"name"`
+	Organisation string          `json:"organisation"`
+	Email        string          `json:"email"`
+	Phone        string          `json:"phone"`
+	Role         string          `json:"role"`
+	Topic        string          `json:"topic"`
+	Message      string          `json:"message"`
+	Status       string          `json:"status"`
+	Campaign     *CampaignRef    `json:"campaign"`
+	UtmSource    *string         `json:"utm_source"`
+	Plan         *string         `json:"plan"`
+	PlanUsers    *int32          `json:"plan_users"`
+	Metadata     json.RawMessage `json:"metadata"` // null when nil
+	ContactedAt  *string         `json:"contacted_at"`
+	CreatedAt    string          `json:"created_at"`
+	UpdatedAt    string          `json:"updated_at"`
 }
 
 func newLead(l publicdb.ListLeadsRow) LeadResource {
 	res := LeadResource{
 		ID: l.ID, Name: l.Name, Organisation: l.Organisation, Email: l.Email, Phone: l.Phone, Role: l.Role, Topic: l.Topic,
 		Message: l.Message, Status: string(l.Status), UtmSource: format.NullString(l.UtmSource),
+		Plan: format.NullString(l.Plan), PlanUsers: format.NullInt32(l.PlanUsers),
 		ContactedAt: format.NullTimestamp(l.ContactedAt, format.PlatformTZ),
 		CreatedAt:   format.Timestamp(l.CreatedAt, format.PlatformTZ), UpdatedAt: format.Timestamp(l.UpdatedAt, format.PlatformTZ),
 	}
 	if l.CampaignID.Valid {
 		res.Campaign = &CampaignRef{ID: l.CampaignID.Int64, Slug: l.CampaignSlug.String, Name: l.CampaignName.String}
+	}
+	if l.Metadata.Valid {
+		res.Metadata = json.RawMessage(l.Metadata.String)
 	}
 	return res
 }

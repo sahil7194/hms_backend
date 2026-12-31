@@ -921,6 +921,9 @@ Messages from the website's Contact us page.
   "status": "new",
   "campaign": { "id": 3, "slug": "nyr", "name": "New year offer" },
   "utm_source": "whatsapp",
+  "plan": "clinic",
+  "plan_users": 3,
+  "metadata": { "campaign_slug": "nyr", "utm_source": "whatsapp", "utm_medium": "message", "utm_campaign": "nyr", "landing_page": "/pricing" },
   "contacted_at": null,
   "created_at": "2026-12-30T19:55:29",
   "updated_at": "2026-12-30T19:55:29"
@@ -929,6 +932,8 @@ Messages from the website's Contact us page.
 
 - `role` and `topic` are the words shown on the form.
 - `campaign` and `utm_source` come from the link the visitor used; `null` = came without one. SSS staff can change both.
+- `plan` and `plan_users` are what the visitor picked on the website's pricing page (`starter`, `clinic` or `hospital`; not a `subscription_plans` code); `null` = nothing picked.
+- `metadata` is what the link carried: `campaign_slug`, `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `landing_page`. Only the ones it had; `null` = came without a link. Never changes.
 
 ### B6.2 Status and campaign
 
@@ -951,7 +956,7 @@ Messages from the website's Contact us page.
 Called by the website's server, never by a browser. `X-Website-Key` must equal `WEBSITE_API_KEY`; with no key set every call is a `401`.
 
 Body: `name`, `organisation`, `email`, `phone` (E.164), `role`, `topic`, `message` (required), and `campaign_slug`, `utm_source`,
-`utm_medium`, `utm_campaign` from the link. The campaign is found by its slug, else by the tags. Tags that are malformed or match nothing never refuse the lead.
+`utm_medium`, `utm_campaign` from the link. Optional: `plan`, `plan_users` and `metadata` (§B6.1). The campaign is found by its slug, else by the tags. Tags, plans and metadata values that are malformed or match nothing are dropped and never refuse the lead.
 
 ---
 

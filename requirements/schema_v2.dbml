@@ -435,6 +435,9 @@ Table public.website_leads {
   status        public.website_lead_status [not null, default: 'new']
   campaign_id   bigint [ref: > public.marketing_campaigns.id, note: 'null = came without a campaign link']
   utm_source    varchar(60)
+  plan          varchar(30) [note: 'picked on the website; not a subscription_plans code']
+  plan_users    integer
+  metadata      jsonb [note: 'what the campaign link carried']
   contacted_at  timestamptz
   ~timestamps
 

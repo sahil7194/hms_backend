@@ -15,11 +15,14 @@ var (
 	slugPattern = regexp.MustCompile(`^[a-z0-9]{2,4}$`)
 	pathPattern = regexp.MustCompile(`^/([a-z0-9]+(-[a-z0-9]+)*(/[a-z0-9]+(-[a-z0-9]+)*)*)?$`) // on the website only
 	tagPattern  = regexp.MustCompile(`^[a-z0-9_.-]+$`)
+	planPattern = regexp.MustCompile(`^[a-z0-9_-]{1,30}$`)
 )
 
 const (
 	maxTag     = 60
 	maxMessage = 5000
+	maxPath    = 100
+	maxUsers   = 10000
 )
 
 // CampaignInput is POST and PUT /platform/campaigns (§B7.1).
@@ -95,6 +98,22 @@ type LeadInput struct {
 	UtmSource    *string `json:"utm_source"`
 	UtmMedium    *string `json:"utm_medium"`
 	UtmCampaign  *string `json:"utm_campaign"`
+
+	// Picked on the website's pricing page.
+	Plan      *string       `json:"plan"`
+	PlanUsers *int32        `json:"plan_users"`
+	Metadata  *LeadMetadata `json:"metadata"`
+}
+
+// LeadMetadata is everything the visitor's campaign link carried. It stays as it was when staff correct the campaign.
+type LeadMetadata struct {
+	CampaignSlug *string `json:"campaign_slug,omitempty"`
+	UtmSource    *string `json:"utm_source,omitempty"`
+	UtmMedium    *string `json:"utm_medium,omitempty"`
+	UtmCampaign  *string `json:"utm_campaign,omitempty"`
+	UtmTerm      *string `json:"utm_term,omitempty"`
+	UtmContent   *string `json:"utm_content,omitempty"`
+	LandingPage  *string `json:"landing_page,omitempty"`
 }
 
 func (r *LeadInput) Validate() httpx.Errors {
@@ -111,12 +130,21 @@ func (r *LeadInput) Validate() httpx.Errors {
 	required(errs, "topic", r.Topic, 60)
 	required(errs, "message", r.Message, maxMessage)
 	// Anyone can edit the tags in a link. Bad ones are dropped: the message matters more.
-	for _, t := range []**string{&r.CampaignSlug, &r.UtmSource, &r.UtmMedium, &r.UtmCampaign} {
-		probe := httpx.Errors{}
-		tag(probe, "tag", *t)
-		if probe.Any() {
-			*t = nil
+	dropBadTags(&r.CampaignSlug, &r.UtmSource, &r.UtmMedium, &r.UtmCampaign)
+	if m := r.Metadata; m != nil {
+		dropBadTags(&m.CampaignSlug, &m.UtmSource, &m.UtmMedium, &m.UtmCampaign, &m.UtmTerm, &m.UtmContent)
+		if p := m.LandingPage; p != nil && (len(*p) > maxPath || !pathPattern.MatchString(*p)) {
+			m.LandingPage = nil
 		}
+		if *m == (LeadMetadata{}) {
+			r.Metadata = nil
+		}
+	}
+	if r.Plan != nil && !planPattern.MatchString(*r.Plan) {
+		r.Plan = nil
+	}
+	if r.Plan == nil || (r.PlanUsers != nil && (*r.PlanUsers < 1 || *r.PlanUsers > maxUsers)) {
+		r.PlanUsers = nil
 	}
 	return errs
 }
@@ -173,6 +201,17 @@ func tag(errs httpx.Errors, field string, v *string) {
 	errs.MaxLen(field, v, maxTag)
 	if !tagPattern.MatchString(*v) {
 		errs.Add(field, field+" can have only letters, digits, dots, dashes and underscores")
+	}
+}
+
+// dropBadTags tidies each value like tag, and makes blank and malformed ones nil.
+func dropBadTags(tags ...**string) {
+	for _, t := range tags {
+		probe := httpx.Errors{}
+		tag(probe, "tag", *t)
+		if *t != nil && (**t == "" || probe.Any()) {
+			*t = nil
+		}
 	}
 }
 
