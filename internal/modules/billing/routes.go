@@ -59,6 +59,8 @@ func RegisterClinic(r *router.Router, svc *Service) {
 	r.Handle("GET /clinic/invoices/{id}", httpx.H(c.Invoice), view)
 	r.Handle("GET /clinic/invoices/{id}/pdf", httpx.H(c.InvoicePDF), view)
 	r.Handle("GET /clinic/invoices/{id}/payments", httpx.H(c.OwnInvoicePayments), view)
+	r.Handle("POST /clinic/invoices/{id}/coupon/preview", httpx.H(c.PreviewInvoiceCoupon), view)
+	r.Handle("POST /clinic/invoices/{id}/coupon", httpx.H(c.ApplyInvoiceCoupon), view)
 }
 
 // RegisterWebhooks mounts the gateway callback: no JWT, the signature is the check.

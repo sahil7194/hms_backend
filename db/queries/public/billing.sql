@@ -226,6 +226,14 @@ SET subtotal = sqlc.arg('subtotal'), tax_amount = sqlc.arg('tax_amount'), total_
     due_date = sqlc.narg('due_date'), note = sqlc.narg('note'), updated_at = sqlc.arg('now')
 WHERE id = sqlc.arg('id') AND status = 'draft';
 
+-- name: DiscountInvoice :exec
+-- A coupon used on an invoice that was already issued.
+UPDATE invoices
+SET subtotal = sqlc.arg('subtotal'), tax_amount = sqlc.arg('tax_amount'), total_amount = sqlc.arg('total_amount'),
+    discount_amount = sqlc.arg('discount_amount'), coupon_code = sqlc.arg('coupon_code'),
+    coupon_detail = sqlc.arg('coupon_detail'), updated_at = sqlc.arg('now')
+WHERE id = sqlc.arg('id');
+
 -- name: UpdateInvoiceState :exec
 UPDATE invoices
 SET status = sqlc.arg('status'), amount_paid = sqlc.arg('amount_paid'), issued_at = sqlc.narg('issued_at'),

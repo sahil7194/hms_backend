@@ -56,6 +56,8 @@ type Querier interface {
 	//   * LOWER(a) = LOWER(b) / LIKE instead of ILIKE.
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	DeleteCoupon(ctx context.Context, id int64) error
+	// A coupon used on an invoice that was already issued.
+	DiscountInvoice(ctx context.Context, arg DiscountInvoiceParams) error
 	ExpireSubscription(ctx context.Context, arg ExpireSubscriptionParams) (int64, error)
 	FindCampaignBySlug(ctx context.Context, slug string) (int64, error)
 	// The campaign a full link belongs to: its tags are all we get. The newest wins when two share them.

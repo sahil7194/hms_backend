@@ -3,7 +3,7 @@
 // payment settles it.
 //
 //	/platform/subscription-plans, /platform/coupons, /platform/subscriptions, /platform/invoices, /platform/payments   SSS
-//	/subscription-plans, /clinic/subscription(s), /clinic/invoices                                  own clinic, read-only
+//	/subscription-plans, /clinic/subscription(s), /clinic/invoices                                  own clinic; read-only but for using a coupon
 //	/webhooks/payments/{gateway}                                                                    signature, no JWT
 package billing
 

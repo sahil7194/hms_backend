@@ -378,6 +378,40 @@ func (q *Queries) CreateSubscription(ctx context.Context, arg CreateSubscription
 	return i, err
 }
 
+const discountInvoice = `-- name: DiscountInvoice :exec
+UPDATE invoices
+SET subtotal = $1, tax_amount = $2, total_amount = $3,
+    discount_amount = $4, coupon_code = $5,
+    coupon_detail = $6, updated_at = $7
+WHERE id = $8
+`
+
+type DiscountInvoiceParams struct {
+	Subtotal       string
+	TaxAmount      string
+	TotalAmount    string
+	DiscountAmount string
+	CouponCode     sql.NullString
+	CouponDetail   sql.NullString
+	Now            time.Time
+	ID             int64
+}
+
+// A coupon used on an invoice that was already issued.
+func (q *Queries) DiscountInvoice(ctx context.Context, arg DiscountInvoiceParams) error {
+	_, err := q.db.ExecContext(ctx, discountInvoice,
+		arg.Subtotal,
+		arg.TaxAmount,
+		arg.TotalAmount,
+		arg.DiscountAmount,
+		arg.CouponCode,
+		arg.CouponDetail,
+		arg.Now,
+		arg.ID,
+	)
+	return err
+}
+
 const expireSubscription = `-- name: ExpireSubscription :execrows
 UPDATE clinic_subscriptions SET status = 'expired', updated_at = $1
 WHERE id = $2 AND status IN ('trial', 'active') AND valid_till < $3

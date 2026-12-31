@@ -148,6 +148,19 @@ func (r *CouponPreviewInput) Validate() httpx.Errors {
 	return errs
 }
 
+// InvoiceCouponInput is POST /clinic/invoices/{id}/coupon and its preview.
+type InvoiceCouponInput struct {
+	Code *string `json:"coupon_code"`
+}
+
+func (r *InvoiceCouponInput) Validate() httpx.Errors {
+	errs := httpx.Errors{}
+	if errs.Required("coupon_code", r.Code) {
+		*r.Code = couponCode(*r.Code)
+	}
+	return errs
+}
+
 // couponCode is a code as it is stored: codes are typed in any case.
 func couponCode(s string) string { return strings.ToUpper(strings.TrimSpace(s)) }
 

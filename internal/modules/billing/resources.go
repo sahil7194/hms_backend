@@ -85,6 +85,19 @@ type CouponPreview struct {
 	TotalAmount    money.Amount `json:"total_amount"`
 }
 
+// InvoiceCouponPreview is an issued invoice as it would be with a coupon.
+type InvoiceCouponPreview struct {
+	Code           string       `json:"code"`
+	Detail         string       `json:"detail"`
+	DiscountAmount money.Amount `json:"discount_amount"`
+	Subtotal       money.Amount `json:"subtotal"`
+	TaxAmount      money.Amount `json:"tax_amount"`
+	TotalAmount    money.Amount `json:"total_amount"`
+	ToPay          money.Amount `json:"to_pay"` // less payments made or being confirmed
+
+	couponID int64
+}
+
 type PlanRef struct {
 	ID   int64  `json:"id"`
 	Code string `json:"code"`

@@ -415,6 +415,50 @@ func (c *Controller) OwnInvoicePayments(w http.ResponseWriter, r *http.Request) 
 	return nil
 }
 
+// PreviewInvoiceCoupon POST /clinic/invoices/{id}/coupon/preview: prices the invoice with a code, saves nothing.
+func (c *Controller) PreviewInvoiceCoupon(w http.ResponseWriter, r *http.Request) error {
+	id, code, t, err := invoiceCoupon(w, r)
+	if err != nil {
+		return err
+	}
+	res, err := c.svc.PreviewInvoiceCoupon(r.Context(), id, t.ClinicID, code)
+	if err != nil {
+		return err
+	}
+	httpx.OK(w, "coupon can be used", res)
+	return nil
+}
+
+// ApplyInvoiceCoupon POST /clinic/invoices/{id}/coupon
+func (c *Controller) ApplyInvoiceCoupon(w http.ResponseWriter, r *http.Request) error {
+	id, code, t, err := invoiceCoupon(w, r)
+	if err != nil {
+		return err
+	}
+	res, err := c.svc.ApplyInvoiceCoupon(r.Context(), id, t.ClinicID, code, t.Timezone)
+	if err != nil {
+		return err
+	}
+	httpx.OK(w, "coupon applied", res)
+	return nil
+}
+
+func invoiceCoupon(w http.ResponseWriter, r *http.Request) (int64, string, *tenant.Tenant, error) {
+	t, ok := tenant.From(r.Context())
+	if !ok {
+		return 0, "", nil, httpx.Forbidden("clinic users only")
+	}
+	id, err := httpx.PathID(r, "id")
+	if err != nil {
+		return 0, "", nil, err
+	}
+	var req InvoiceCouponInput
+	if err := httpx.Decode(w, r, &req); err != nil {
+		return 0, "", nil, err
+	}
+	return id, *req.Code, t, nil
+}
+
 func (c *Controller) CreateInvoice(w http.ResponseWriter, r *http.Request) error {
 	var req InvoiceInput
 	if err := httpx.Decode(w, r, &req); err != nil {

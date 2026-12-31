@@ -656,7 +656,7 @@ Response adds `id`, `created_at`, `updated_at`. `code` cannot change after creat
 
 ## B2a. Coupons – `/api/v1/platform/coupons`
 
-SSS staff enter a code when they assign or renew a plan (§B3.1) or onboard a clinic (§B1.1). Clinics cannot enter codes.
+SSS staff enter a code when they assign or renew a plan (§B3.1) or onboard a clinic (§B1.1). A clinic can enter one at checkout, on its own unpaid invoice (§B4.4).
 
 ### B2a.1 Coupon object / create / update
 
@@ -685,7 +685,7 @@ SSS staff enter a code when they assign or renew a plan (§B3.1) or onboard a cl
 ### B2a.2 Rules
 
 - Plan prices include GST: the discount comes off the plan price and GST is worked out on the rest. The total never goes below 0; an invoice for 0 is `paid` at once.
-- One coupon per subscription, for that subscription's first invoice only. The subscription keeps the plan price.
+- One coupon per invoice. The subscription keeps the plan price.
 - A code that cannot be used is a `422` on `coupon_code` with the reason. It is checked again, under a lock, when the subscription is saved.
 - Voiding the invoice gives the use back; cancelling the subscription does not. Changing a coupon never changes an invoice.
 
@@ -838,8 +838,20 @@ Normally created by §B3.1. Use this for a manual / corrected invoice.
 | GET | `/clinic/invoices` | `billing.view` | *clinic-facing* |
 | GET | `/clinic/invoices/{id}` | `billing.view` | *clinic-facing* |
 | GET | `/clinic/invoices/{id}/pdf` | `billing.view` | *clinic-facing* |
+| POST | `/clinic/invoices/{id}/coupon/preview` | `billing.view` | *clinic-facing*, §B4.4; saves nothing |
+| POST | `/clinic/invoices/{id}/coupon` | `billing.view` | *clinic-facing*, §B4.4; returns the invoice |
 
 Invoices are never deleted – use `void`.
+
+### B4.4 Coupon at checkout – `POST /clinic/invoices/{id}/coupon`
+
+Body `{ "coupon_code": "WELCOME20" }`. Only the clinic's own `issued` or `partially_paid` invoice without a coupon; anything else is `409`.
+A code that cannot be used is a `422` on `coupon_code` (§B2a.2).
+
+- The discount is worked out on the invoice total, but never takes off more than what is left after payments that succeeded or are `pending`.
+- When nothing is left to pay the invoice becomes `paid` at once, with no payment row (a payment cannot be 0). While a payment is still `pending` it stays open until that payment succeeds.
+- The coupon stays on the invoice; only voiding the invoice gives the use back.
+- `/preview` returns `code`, `detail`, `discount_amount`, `subtotal`, `tax_amount`, `total_amount`, `to_pay`.
 
 ---
 

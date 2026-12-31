@@ -174,7 +174,95 @@ func (s *Service) PreviewCoupon(ctx context.Context, in CouponPreviewInput) (Cou
 	}, nil
 }
 
+// PreviewInvoiceCoupon is what the clinic's own unpaid invoice would come to with the code. Nothing is saved.
+func (s *Service) PreviewInvoiceCoupon(ctx context.Context, id, clinicID int64, code string) (InvoiceCouponPreview, error) {
+	i, err := findInvoice(ctx, s.q, id)
+	if err != nil {
+		return InvoiceCouponPreview{}, err
+	}
+	return discountInvoice(ctx, s.q, i, clinicID, code, s.now())
+}
+
+// ApplyInvoiceCoupon takes the coupon off the clinic's own unpaid invoice. When nothing is left to pay
+// the invoice is paid at once. The coupon stays until SSS voids the invoice.
+func (s *Service) ApplyInvoiceCoupon(ctx context.Context, id, clinicID int64, code, tz string) (InvoiceResource, error) {
+	_, err := s.changeInvoice(ctx, id, func(q *publicdb.Queries, i publicdb.GetInvoiceRow, now time.Time) error {
+		if _, err := q.LockCoupon(ctx, code); err != nil { // the last use cannot be taken twice
+			return err
+		}
+		p, err := discountInvoice(ctx, q, i, clinicID, code, now)
+		if err != nil {
+			return err
+		}
+		err = q.DiscountInvoice(ctx, publicdb.DiscountInvoiceParams{
+			ID: id, Subtotal: p.Subtotal.String(), TaxAmount: p.TaxAmount.String(), TotalAmount: p.TotalAmount.String(),
+			DiscountAmount: p.DiscountAmount.String(), CouponCode: null.String(&p.Code), CouponDetail: null.String(&p.Detail), Now: now,
+		})
+		if err != nil {
+			return err
+		}
+		err = q.CreateCouponRedemption(ctx, publicdb.CreateCouponRedemptionParams{CouponID: p.couponID, ClinicID: clinicID, InvoiceID: id, Now: now})
+		if err != nil {
+			return err
+		}
+		return Settle(ctx, q, id, false, now)
+	})
+	if err != nil {
+		return InvoiceResource{}, err
+	}
+	return s.Invoice(ctx, id, &clinicID, tz)
+}
+
 // ---------- helpers ----------
+
+// discountInvoice checks that the clinic may use the code on this invoice and prices the result. Money
+// already paid or being confirmed is never discounted, so a coupon cannot leave the clinic in credit.
+func discountInvoice(ctx context.Context, q *publicdb.Queries, i publicdb.GetInvoiceRow, clinicID int64, code string, now time.Time) (InvoiceCouponPreview, error) {
+	var none InvoiceCouponPreview
+	if i.ClinicID != clinicID || i.Status == publicdb.InvoiceStatusDraft {
+		return none, httpx.NotFound("invoice not found")
+	}
+	if i.Status != publicdb.InvoiceStatusIssued && i.Status != publicdb.InvoiceStatusPartiallyPaid {
+		return none, httpx.Conflict(httpx.CodeConflict, "this invoice is "+string(i.Status)+", so it needs no coupon")
+	}
+	if i.CouponCode.Valid {
+		return none, httpx.Conflict(httpx.CodeConflict, "this invoice already has coupon "+i.CouponCode.String)
+	}
+	total := money.FromDB(i.TotalAmount)
+	left := total
+	pays, err := q.ListInvoicePayments(ctx, i.ID)
+	if err != nil {
+		return none, err
+	}
+	for _, p := range pays {
+		if p.PaymentStatus == publicdb.PaymentStatusSuccess || p.PaymentStatus == publicdb.PaymentStatusPending {
+			left -= money.FromDB(p.Amount)
+		}
+	}
+	if left <= 0 {
+		return none, httpx.Conflict(httpx.CodeConflict, "payments already cover this invoice, so it needs no coupon")
+	}
+	sub, err := q.GetSubscription(ctx, i.ClinicSubscriptionID)
+	if err != nil {
+		return none, err
+	}
+	// The invoice's own total is discounted: the plan may have a new price by now.
+	plan := publicdb.SubscriptionPlan{ID: sub.SubscriptionPlanID, Name: sub.PlanName, Price: i.TotalAmount}
+	d, err := checkCoupon(ctx, q, code, &clinicID, plan, now)
+	if err != nil {
+		return none, err
+	}
+	off := min(d.amount, left)
+	total -= off
+	subtotal, tax := total, money.Amount(0)
+	if money.FromDB(i.TaxAmount) > 0 {
+		subtotal, tax = money.SplitGST(total, gstPercent)
+	}
+	return InvoiceCouponPreview{
+		Code: d.code, Detail: d.detail, DiscountAmount: off, Subtotal: subtotal, TaxAmount: tax, TotalAmount: total,
+		ToPay: left - off, couponID: d.couponID,
+	}, nil
+}
 
 // discount is a coupon that passed every check, worked out for one plan. The zero value is no coupon.
 type discount struct {
