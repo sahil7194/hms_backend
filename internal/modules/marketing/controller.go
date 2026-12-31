@@ -98,6 +98,19 @@ func (c *Controller) CreateLead(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// Subscribe POST /website/subscribers
+func (c *Controller) Subscribe(w http.ResponseWriter, r *http.Request) error {
+	var req SubscriberInput
+	if err := httpx.Decode(w, r, &req); err != nil {
+		return err
+	}
+	if err := c.svc.Subscribe(r.Context(), req); err != nil {
+		return err
+	}
+	httpx.Created(w, "subscriber saved", nil)
+	return nil
+}
+
 // ---------- campaigns ----------
 
 // Campaigns GET /platform/campaigns?status=&utm_source=&search=

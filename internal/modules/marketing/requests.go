@@ -149,6 +149,19 @@ func (r *LeadInput) Validate() httpx.Errors {
 	return errs
 }
 
+// SubscriberInput is POST /website/subscribers (§B6.5).
+type SubscriberInput struct {
+	Email *string `json:"email"`
+}
+
+func (r *SubscriberInput) Validate() httpx.Errors {
+	errs := httpx.Errors{}
+	if required(errs, "email", r.Email, 255) {
+		errs.Email("email", r.Email)
+	}
+	return errs
+}
+
 // LeadStatusInput is PATCH /platform/leads/{id}/status.
 type LeadStatusInput struct {
 	Status *string `json:"status"`

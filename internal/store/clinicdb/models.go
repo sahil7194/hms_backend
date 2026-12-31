@@ -1164,6 +1164,12 @@ type Medicine struct {
 	UpdatedAt           time.Time
 }
 
+type NewsletterSubscriber struct {
+	ID        int64
+	Email     string
+	CreatedAt time.Time
+}
+
 type PasswordReset struct {
 	ID        int64
 	UserID    int64

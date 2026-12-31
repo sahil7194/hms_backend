@@ -962,6 +962,7 @@ Messages from the website's Contact us page.
 | PATCH | `/platform/leads/{id}/status` | `platform.lead.update` | §B6.2 |
 | PUT | `/platform/leads/{id}/campaign` | `platform.lead.update` | §B6.2 |
 | POST | `/website/leads` | `X-Website-Key` | §B6.4 |
+| POST | `/website/subscribers` | `X-Website-Key` | §B6.5 |
 
 ### B6.4 From the website – `POST /website/leads`
 
@@ -969,6 +970,12 @@ Called by the website's server, never by a browser. `X-Website-Key` must equal `
 
 Body: `name`, `organisation`, `email`, `phone` (E.164), `role`, `topic`, `message` (required), and `campaign_slug`, `utm_source`,
 `utm_medium`, `utm_campaign` from the link. Optional: `plan`, `plan_users` and `metadata` (§B6.1). The campaign is found by its slug, else by the tags. Tags, plans and metadata values that are malformed or match nothing are dropped and never refuse the lead.
+
+Waitlist sign-ups are leads too: `topic` is `Waitlist`, and `message` holds the team size, city and WhatsApp choice.
+
+### B6.5 Newsletter – `POST /website/subscribers`
+
+Body: `email` (required), stored in lower case. An address already on the list also returns `201` and is not added again.
 
 ---
 
@@ -1856,6 +1863,7 @@ Every table in `schema_v2.dbml` and where it is served.
 | `invoices` | `/platform/invoices`, `/clinic/invoices` | §B4 |
 | `payments` | `/platform/payments`, `/platform/invoices/{id}/payments`, `/webhooks/payments/{gateway}` | §B5 |
 | `website_leads` | `/platform/leads`, `/website/leads` | §B6 |
+| `newsletter_subscribers` | `/website/subscribers` | §B6.5 |
 | `marketing_campaigns` | `/platform/campaigns`, `/website/campaigns/{slug}/open` | §B7 |
 
 **Part C – Clinic (`clinic_<id>`)**

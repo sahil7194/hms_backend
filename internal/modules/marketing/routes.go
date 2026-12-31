@@ -34,6 +34,7 @@ func RegisterWebsite(v1 *router.Router, svc *Service, key string) {
 	c := &Controller{svc: svc}
 	r := v1.Group("/website", websiteKey(key))
 	r.Handle("POST /leads", httpx.H(c.CreateLead))
+	r.Handle("POST /subscribers", httpx.H(c.Subscribe))
 	r.Handle("POST /campaigns/{slug}/open", httpx.H(c.OpenLink))
 }
 

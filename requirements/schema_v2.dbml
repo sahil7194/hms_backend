@@ -447,6 +447,12 @@ Table public.website_leads {
   }
 }
 
+Table public.newsletter_subscribers {
+  id          bigint [pk, increment]
+  email       varchar(255) [not null, unique, note: 'lower case']
+  created_at  timestamptz [not null, default: `now()`]
+}
+
 Table public.coupons {
   id                   bigint [pk, increment]
   code                 varchar(30) [not null, unique, note: 'upper case; cannot change after create']
@@ -814,6 +820,7 @@ TableGroup platform_rbac [color: #2C3E50] {
 TableGroup platform_marketing [color: #D97706] {
   public.marketing_campaigns
   public.website_leads
+  public.newsletter_subscribers
 }
 
 TableGroup platform_billing [color: #24BAB1] {

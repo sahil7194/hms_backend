@@ -1,8 +1,9 @@
-// Package marketing is B6–B7: website leads and the campaigns that bring them. They live together
-// because a lead belongs to the campaign whose link the visitor used.
+// Package marketing is B6–B7: website leads, the campaigns that bring them and newsletter subscribers.
+// Leads and campaigns live together because a lead belongs to the campaign whose link the visitor used.
 //
 //	/platform/leads, /platform/campaigns            SSS
-//	/website/leads, /website/campaigns/{slug}/open  the website's server, X-Website-Key, no JWT
+//	/website/leads, /website/subscribers,
+//	/website/campaigns/{slug}/open                  the website's server, X-Website-Key, no JWT
 package marketing
 
 import (

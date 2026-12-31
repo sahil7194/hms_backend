@@ -12,6 +12,8 @@ import (
 
 type Querier interface {
 	AddCouponPlan(ctx context.Context, arg AddCouponPlanParams) error
+	// Signing up twice keeps the first row.
+	AddSubscriber(ctx context.Context, arg AddSubscriberParams) error
 	AssignUserRole(ctx context.Context, arg AssignUserRoleParams) error
 	CancelSubscription(ctx context.Context, arg CancelSubscriptionParams) error
 	ClearCouponPlans(ctx context.Context, couponID int64) error
